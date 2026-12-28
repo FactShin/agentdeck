@@ -69,6 +69,7 @@ A session is identified by computer, tool and session id. Subagents share their 
 1. The agent starts `agentdeck-hook` for a permission request. The hook makes a random id, sends the request, and keeps its connection open. **The open connection is the request.** If it closes, the request is gone.
 2. The hub decides at once whether to hold it. It replies "no decision" immediately when any of these is true:
    - no real pad is connected
+   - neither the pop-up card nor a pad screen is there to show it
    - the session has no key
    - the request came from a computer without approve permission
    - the tool needs a real answer rather than a yes: questions, plans, `write_stdin`
@@ -135,6 +136,8 @@ The companion never writes to a port until that port has sent a valid `hello`, b
 | `{"t":"hb","n":"4c1d"}` | Alive, every second |
 | `{"t":"shown","n":"4c1d","r":"7be1"}` | The pad's screen is showing this request |
 
+`s` starts again at 1 after each `welcome`. The pad sends `hello` again if it lost input, and needs a new `welcome` then. `shown` is sent only if every line fitted in full and the screen has finished drawing it.
+
 Controls: `a1` to `a6` agent keys, `c1` to `c6` command keys, `kp` knob press, `kl` and `kr` knob turn, `jp` stick press, `ju` `jd` `jl` `jr` stick directions. Every control except the turns sends `down` and `up`.
 
 ### Companion to pad
@@ -146,7 +149,7 @@ Controls: `a1` to `a6` agent keys, `c1` to `c6` command keys, `kp` knob press, `
 | `{"t":"st","n":"4c1d","k":"iwad--","m":"ccxc--","sel":3,"r":"7be1"}` | All six keys. `m` is `c` for Claude Code and `x` for Codex. `sel` is 0 when none is selected. Sent on every change and at least once a second |
 | `{"t":"key","n":"4c1d","e":"tap","k":[225,82]}` | Type these USB keyboard codes together |
 | `{"t":"key","n":"4c1d","e":"hold","k":[104],"c":"c5"}` | Hold them until control `c` is released |
-| `{"t":"txt","n":"4c1d","l":0,"x":"claude  web-shop"}` | One line for the pad's screen |
+| `{"t":"txt","n":"4c1d","l":0,"x":"claude  web-shop"}` | One line for the pad's screen, 20 characters at most, `l` from 0 to 11. A line stays until it is replaced |
 | `{"t":"show","n":"4c1d","r":"7be1"}` | Draw the lines sent so far. `r` is empty when no request is showing |
 | `{"t":"nope","n":"4c1d","k":3}` | That did nothing. Blink key 3, or all of them for 0 |
 | `{"t":"bye","n":"4c1d"}` | The companion is closing |
@@ -156,12 +159,13 @@ If the pad hears nothing for 3 seconds, or gets `bye`, it turns the lights off, 
 ## Firmware safety
 
 - **Locked mode.** Any program on the computer could rewrite the pad's code through its USB drive, or drive it through the console, and make it send a press nobody made. With `LOCKED = True` the pad hides both. Hold the knob down while plugging it in to get them back.
+- **What locking cannot stop.** Closing a CircuitPython serial port at 1200 baud restarts the board into its bootloader, and Python cannot turn that off. A hostile program running as you could use it to replace the firmware. On Windows the companion holds the port while it runs, which blocks this, but not while it is stopped. Locking raises the bar. It does not make the pad safe on a computer that is already compromised.
 - **Power.** CircuitPython asks the computer for 100 mA, so the whole pad has to stay under that. The firmware works out the highest safe brightness from the number of LEDs and whether a screen is fitted. A higher setting is lowered to that limit.
 - **Old presses.** Presses made while the pad was busy are sent with their age, and the companion ignores stale ones.
 
 ## Optional screen
 
-A two-inch 240 x 320 ST7789 SPI screen on pins the rest of the pad does not use. It is off unless `SCREEN = True`. With it on, the LED brightness limit drops to leave room for the backlight.
+A two-inch 240 x 320 ST7789 SPI screen on pins the rest of the pad does not use. It is off unless `SCREEN = True`. Standing up it holds a full page of 20 x 12 characters. On its side it holds fewer rows, so longer requests are not shown there and cannot be approved from it. With it on, the LED brightness limit drops to leave room for the backlight.
 
 ## What is not covered
 
