@@ -1,0 +1,284 @@
+// Command privacycheck refuses a commit that would publish personal data.
+//
+//	privacycheck staged          check everything staged, and the commit identity
+//	privacycheck message FILE    check a commit message
+//	privacycheck history         check every version of every file, and every commit
+//
+// It knows general patterns (emails, home folders, addresses, tokens, session
+// ids). It also looks up this computer's user name and machine name when it
+// runs, and reads extra words from .private-words, which git ignores. A finding
+// names the file, line and rule but never repeats the matched text.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+type rule struct {
+	name string
+	re   *regexp.Regexp
+	ok   func(match string) bool // true when the match is a known harmless value
+}
+
+type finding struct {
+	where string
+	line  int
+	rule  string
+}
+
+var (
+	placeholderUsers = map[string]bool{
+		"you": true, "me": true, "user": true, "username": true, "name": true,
+		"example": true, "public": true, "runner": true, "demo": true,
+	}
+	svgPathData = regexp.MustCompile(`(?s)\b(d|points|values|viewBox|transform|keyTimes|keySplines|path)="[^"]*"`)
+)
+
+func rules() []rule {
+	return []rule{
+		{"email address", regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`), okEmail},
+		{"home folder path", regexp.MustCompile(`(?i)(?:[a-z]:[\\/]+users[\\/]+|/users/|/home/)[A-Za-z0-9._\-]+`), okHome},
+		{"IP address", regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`), okIP},
+		{"tailnet IPv6 address", regexp.MustCompile(`(?i)\bfd7a:115c:a1e0:[0-9a-f:]+`), nil},
+		{"tailnet name", regexp.MustCompile(`(?i)\b[a-z0-9\-]+\.ts\.net\b`), okTailnet},
+		{"MAC address", regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}[:\-]){5}[0-9a-f]{2}\b`), nil},
+		{"UUID or session id", regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`), okUUID},
+		{"access token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_\-]{20,}|xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|tskey-[A-Za-z0-9\-]{10,})`), nil},
+		{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), nil},
+	}
+}
+
+func okEmail(m string) bool {
+	m = strings.ToLower(m)
+	domain := m[strings.LastIndex(m, "@")+1:]
+	return m == "noreply@anthropic.com" || m == "noreply@github.com" ||
+		domain == "users.noreply.github.com" ||
+		domain == "example.com" || domain == "example.org" || domain == "example.net"
+}
+
+func okHome(m string) bool {
+	parts := strings.FieldsFunc(m, func(r rune) bool { return r == '/' || r == '\\' })
+	return placeholderUsers[strings.ToLower(parts[len(parts)-1])]
+}
+
+func okIP(m string) bool {
+	a, err := netip.ParseAddr(m)
+	if err != nil {
+		return true // out of range, so not an address
+	}
+	if a.IsLoopback() || a.IsUnspecified() {
+		return true
+	}
+	// Ranges reserved for documentation, and the edges of the tailnet range.
+	for _, p := range []string{"192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"} {
+		if netip.MustParsePrefix(p).Contains(a) {
+			return true
+		}
+	}
+	return m == "100.64.0.0" || m == "100.127.255.255"
+}
+
+func okTailnet(m string) bool {
+	return strings.HasPrefix(strings.ToLower(m), "example")
+}
+
+// Made-up ids in tests and docs start with eight zeros.
+func okUUID(m string) bool { return strings.HasPrefix(m, "00000000-") }
+
+// localWords are the names this computer would leak, plus the user's own list.
+func localWords(root string) []string {
+	seen := map[string]bool{}
+	var words []string
+	add := func(w string) {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if len(w) < 4 || placeholderUsers[w] || seen[w] {
+			return
+		}
+		seen[w] = true
+		words = append(words, w)
+	}
+	if u, err := user.Current(); err == nil {
+		add(u.Username[strings.LastIndexAny(u.Username, `\/`)+1:])
+		add(u.Name)
+		add(filepath.Base(u.HomeDir))
+	}
+	if h, err := os.Hostname(); err == nil {
+		add(h)
+		add(strings.SplitN(h, ".", 2)[0])
+	}
+	if b, err := os.ReadFile(filepath.Join(root, ".private-words")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				add(l)
+			}
+		}
+	}
+	return words
+}
+
+func scan(where string, data []byte, words []string) []finding {
+	if strings.HasSuffix(strings.ToLower(where), ".svg") {
+		data = svgPathData.ReplaceAllFunc(data, func(m []byte) []byte {
+			return bytes.Repeat([]byte("\n"), bytes.Count(m, []byte("\n")))
+		})
+	}
+	var out []finding
+	lineOf := func(at int) int { return bytes.Count(data[:at], []byte("\n")) + 1 }
+	for _, r := range rules() {
+		for _, loc := range r.re.FindAllIndex(data, -1) {
+			if r.ok != nil && r.ok(string(data[loc[0]:loc[1]])) {
+				continue
+			}
+			out = append(out, finding{where, lineOf(loc[0]), r.name})
+		}
+	}
+	lower := bytes.ToLower(data)
+	for _, w := range words {
+		if at := bytes.Index(lower, []byte(w)); at >= 0 {
+			out = append(out, finding{where, lineOf(at), "personal word"})
+		}
+	}
+	return out
+}
+
+func git(args ...string) ([]byte, error) {
+	cmd := exec.Command("git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func checkIdentity(ident, where string) []finding {
+	start, end := strings.Index(ident, "<"), strings.Index(ident, ">")
+	if start < 0 || end < start {
+		return []finding{{where, 1, "commit identity is unreadable"}}
+	}
+	email := strings.ToLower(ident[start+1 : end])
+	if strings.HasSuffix(email, "@users.noreply.github.com") || email == "noreply@github.com" {
+		return nil
+	}
+	return []finding{{where, 1, "commit identity is not a GitHub no-reply email"}}
+}
+
+func checkStaged(words []string) ([]finding, error) {
+	var out []finding
+	for _, who := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		id, err := git("var", who)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, checkIdentity(string(id), who)...)
+	}
+	list, err := git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range strings.Split(strings.Trim(string(list), "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+		out = append(out, scan("file name "+name, []byte(name), words)...)
+		data, err := git("show", ":"+name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, scan(name, data, words)...)
+	}
+	return out, nil
+}
+
+func checkHistory(words []string) ([]finding, error) {
+	var out []finding
+	commits, err := git("rev-list", "--all")
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range strings.Fields(string(commits)) {
+		for _, f := range []string{"%an <%ae>", "%cn <%ce>"} {
+			id, err := git("show", "-s", "--format="+f, c)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, checkIdentity(string(id), "commit "+c[:7])...)
+		}
+		msg, err := git("show", "-s", "--format=%B", c)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, scan("message of "+c[:7], msg, words)...)
+	}
+	objects, err := git("rev-list", "--all", "--objects")
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range strings.Split(string(objects), "\n") {
+		id, name, named := strings.Cut(l, " ")
+		if !named || name == "" {
+			continue
+		}
+		kind, err := git("cat-file", "-t", id)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(string(kind)) != "blob" {
+			continue
+		}
+		data, err := git("cat-file", "blob", id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, scan(name+" ("+id[:7]+")", data, words)...)
+	}
+	return out, nil
+}
+
+func run(args []string) ([]finding, error) {
+	top, err := git("rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	words := localWords(strings.TrimSpace(string(top)))
+	switch {
+	case len(args) == 1 && args[0] == "staged":
+		return checkStaged(words)
+	case len(args) == 1 && args[0] == "history":
+		return checkHistory(words)
+	case len(args) == 2 && args[0] == "message":
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return nil, err
+		}
+		return scan("commit message", data, words), nil
+	}
+	return nil, errors.New("usage: privacycheck staged | history | message FILE")
+}
+
+func main() {
+	found, err := run(os.Args[1:])
+	if err != nil {
+		// A check that could not run must not let the commit through.
+		fmt.Fprintln(os.Stderr, "privacycheck could not run:", err)
+		os.Exit(2)
+	}
+	if len(found) == 0 {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "privacycheck stopped this. Look at:")
+	for _, f := range found {
+		fmt.Fprintf(os.Stderr, "  %s:%d  %s\n", f.where, f.line, f.rule)
+	}
+	os.Exit(1)
+}
