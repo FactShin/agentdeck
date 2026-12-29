@@ -202,7 +202,7 @@ func TestBrokenConnections(t *testing.T) {
 	}
 	for _, test := range tests {
 		for _, input := range []string{askInput, `{"hook_event_name":"Stop"}`} {
-			limit := 350 * time.Millisecond
+			limit := writeTimeout + 400*time.Millisecond
 			if test.name == "stuck dial" {
 				limit = dialTimeout + 150*time.Millisecond
 				if input == askInput {

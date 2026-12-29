@@ -63,24 +63,7 @@
 
 <div class="side">
 
-  <section class="card" aria-labelledby="card-title">
-    <div class="card-top">
-      <span class="lamp" id="card-lamp"></span>
-      <div>
-        <h2 id="card-title">No session selected</h2>
-        <p id="card-where">Press a lit key to select its session.</p>
-      </div>
-      <p class="card-state" id="card-state"></p>
-    </div>
-    <div id="request" hidden>
-      <h3 id="request-title"></h3>
-      <p id="request-summary"></p>
-      <pre id="request-detail"></pre>
-      <p class="request-foot"><span id="request-left"></span><span id="request-queued"></span></p>
-    </div>
-    <p id="waiting" hidden></p>
-  </section>
-
+  <!-- Above the card, which grows and shrinks. The buttons must not move. -->
   <section id="script" aria-labelledby="script-title" hidden>
     <h2 id="script-title">Fake sessions</h2>
     <fieldset class="pick">
@@ -105,6 +88,24 @@
       <button data-action="end">End</button>
     </div>
     <p id="script-result" class="result" role="status"></p>
+  </section>
+
+  <section class="card" aria-labelledby="card-title">
+    <div class="card-top">
+      <span class="lamp" id="card-lamp"></span>
+      <div>
+        <h2 id="card-title">No session selected</h2>
+        <p id="card-where">Press a lit key to select its session.</p>
+      </div>
+      <p class="card-state" id="card-state"></p>
+    </div>
+    <div id="request" hidden>
+      <h3 id="request-title"></h3>
+      <p id="request-summary"></p>
+      <pre id="request-detail"></pre>
+      <p class="request-foot"><span id="request-left"></span><span id="request-queued"></span></p>
+    </div>
+    <p id="waiting" hidden></p>
   </section>
 
   <section id="screen" aria-labelledby="screen-title" hidden>

@@ -43,7 +43,7 @@ func TestLogLines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := "2026-01-02T02:04:05Z\tthis computer\tclaude\t00000000\tweb-shop\tworking\n" +
+	want := "2026-01-02T02:04:05Z\tthis computer\tclaude\t00000001\tweb-shop\tworking\n" +
 		"2026-01-02T02:04:05Z\tlaptop\tcodex\tshort\tapi-server\tasking\n" +
 		"2026-01-02T02:04:05Z\ta?b?c\tx?\t??\tnotes?app\tunknown\n"
 	if got := readFile(t, path); got != want {

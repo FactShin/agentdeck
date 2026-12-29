@@ -2,7 +2,7 @@
 
 This is the contract the parts are built against. If code and this page disagree, one of them is a bug.
 
-Nothing here has been tested on real hardware yet.
+Nothing here has been tested on real hardware yet. The hooks were tried with Claude Code 2.1.358 and Codex 0.178.0 on Windows, together with the simulated pad.
 
 ## The parts
 
@@ -56,7 +56,7 @@ A session is identified by computer, tool and session id. Subagents share their 
 - **model_failed** (Codex) becomes `error` only if no other model event arrives for that session within 8 seconds.
 - **end** frees the key. If the same process starts another session within 5 seconds (as `/clear` does), the new one takes over the key.
 - Pressing a key on a `done` or `error` session marks it as looked at and sets `idle`.
-- A session is dropped when its process is gone, or after `forget_after` with no events. One that is working stays if the companion can see that its process runs. It cannot for Codex and for other computers. One with a held request always stays. Codex does not reliably say when a session ends.
+- A session is dropped when its process is gone, or after `forget_after` with no events. One that is working stays if the companion can see that its process runs, which it cannot for other computers. One with a held request always stays. Codex does not reliably say when a session ends, so the hook looks for the Codex process that started it.
 - After a restart of the companion, sessions keep their keys. One that was waiting comes back as `screen`, because its prompt may still be there. One that was working comes back `idle`.
 
 ## Which session gets a key
@@ -100,7 +100,7 @@ A session can have several requests open, because agents run tools in parallel. 
 |---|---|---|
 | Codex | 30 s | Codex shows its own prompt only after the hook returns |
 | Claude Code subagent | 30 s | Users report the same there |
-| Claude Code main session | 9 min | Its prompt stays usable while the hook waits |
+| Claude Code main session | 9 min | Its prompt stays usable while the hook waits. An answer there also ends the request on the pad |
 
 ### Keys that could approve by accident
 

@@ -29,7 +29,7 @@ type LogEntry struct {
 	At       time.Time
 	Computer string // label of a paired computer, empty for this one
 	Tool     wire.Tool
-	Session  string // only the first 8 characters are written
+	Session  string // only the last 8 characters are written, Codex ids begin with the time
 	Folder   string // only the last part is written
 	State    engine.State
 }
@@ -136,7 +136,7 @@ func (e LogEntry) line() string {
 		e.At.UTC().Format(time.RFC3339),
 		printable(computer, 32),
 		printable(string(e.Tool), 16),
-		printable(e.Session, 8),
+		printable(lastPart(e.Session), 8),
 		printable(folder, 64),
 		state,
 	}, "\t") + "\n"
@@ -156,3 +156,6 @@ func printable(s string, limit int) string {
 	}
 	return string(out)
 }
+
+// lastPart returns the last 8 bytes of a session id.
+func lastPart(id string) string { return id[max(0, len(id)-8):] }

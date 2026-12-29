@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,12 @@ func newEvent(tool wire.Tool, input []byte, at time.Time, env func(string) strin
 	if event.Kind == "" {
 		return wire.Event{}, false
 	}
-	if tool == wire.Claude {
+	switch {
+	case tool == wire.Claude:
 		event.PID = positive(env("CLAUDE_PID"))
+	case event.Kind == wire.KindStart, event.Kind == wire.KindPrompt, event.Kind == wire.KindAsk:
+		// Looking it up takes a few ms, so not on every tool call.
+		event.PID = codexProcess(os.Getpid(), processes())
 	}
 	if name := payload.text("tool_name"); name != "" {
 		event.Fingerprint = fingerprint(name, payload["tool_input"])
