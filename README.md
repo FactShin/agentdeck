@@ -526,7 +526,7 @@ Locking doesn't make the pad safe on a computer that is already hacked. A progra
 | Approve does nothing | It only counts while the request is visible. Select the amber key, and close anything that covers the card |
 | Amber blinks slowly | The pad can't answer this one. It's a question, or too long to show in full. Answer it at the computer |
 | The card shows something like `<U+043E>` | That character can't be seen or looks like another one, so the card shows its code. Read that command with care |
-| No key ever turns amber | Something has to show you the request. On Windows, turn the card on under `[card]`. On macOS and Linux there is no card, so the pad needs [its own screen](#the-optional-screen) |
+| No key ever turns amber | Something has to show you the request. Turn the card on under `[card]`, or add [the optional screen](#the-optional-screen) |
 | Codex doesn't show its prompt | It waits 30 seconds for the pad first. Hold Decline to get it at once |
 | Enter or Shift+Tab does nothing | They could approve something by accident, so the pad holds them back while a request waits in another window |
 | Double press raises the window but not the right tab | Windows doesn't let agentdeck choose a tab in Windows Terminal, or one of several VS Code windows |
