@@ -387,7 +387,7 @@ func (h *Hub) setPad(now time.Time, s engine.PadStatus) {
 	s.NoView = h.card == nil && !h.pageShows && !s.HasScreen
 	h.padState = s
 	if h.blind() {
-		h.log.Warn("the pad can't approve anything, because nothing can show a request. Turn on the card or set require_view = false in agentdeck.toml")
+		h.log.Warn("the pad can't approve anything, because nothing can show a request. Turn on the card in agentdeck.toml (Windows only) or add a screen to the pad")
 	}
 	h.carryOut(h.engine.Pad(now, s))
 }

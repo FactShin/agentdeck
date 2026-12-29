@@ -200,7 +200,7 @@ func printStatus(s app.Status) {
 	}
 	if s.Blind {
 		fmt.Println("                 can't approve, because nothing can show a request.")
-		fmt.Println("                 Turn on the card or set require_view = false in agentdeck.toml")
+		fmt.Println("                 Turn on the card in agentdeck.toml (Windows only) or add a screen to the pad.")
 	}
 	for i, k := range s.Keys {
 		mark := ""

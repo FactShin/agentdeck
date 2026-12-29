@@ -91,6 +91,10 @@ A session is identified by computer, tool and session id. Subagents share their 
 6. Holding Decline hands the request to the screen. So does running out of time.
 7. While it waits, the hook asks the companion every 5 seconds for its status on a second connection. After two misses it gives up, so a frozen companion cannot hold up the agent.
 
+**The new text of a file change is not shown.** The card names every file and says how many lines change, then says that the content is not shown. That counts as shown in full in the rules above, so the pad can approve an edit whose text you have not read. Whoever wants to read it holds Decline and answers at the computer. A change in a form the hook does not recognize is shown as it came. Commands, and the arguments of other tools, are shown complete or not offered.
+
+With `require_view` off, Approve also allows a request that nothing has shown. That is approving blind.
+
 The card and the pad's screen say which folder a command runs in unless it is certainly the one the session is known by. The name of a session does not change while one of its requests is open. The agent's own description of a command is marked as such, because it can say anything.
 
 ### Characters that mislead

@@ -7,7 +7,7 @@
 
 **A small USB pad for your desk that shows what your coding agents are doing, and lets you answer them with a real key.**
 
-Each Claude Code or Codex session gets its own lit key. Blue means it's working, amber means it needs you, green means it's done. When one asks for permission, you read the exact command and press **Approve** or **Decline**. Only that session is answered.
+Each Claude Code or Codex session gets its own lit key. Blue means it's working, amber means it needs you, green means it's done. When one asks for permission, you see what it wants to do and press **Approve** or **Decline**. Only that session is answered.
 
 You can build it from this page with a Raspberry Pi Pico 2, twelve switches, a knob, a stick and six lights.
 
@@ -55,9 +55,12 @@ With more than six sessions, each keeps its key. One that needs you takes the ke
 </picture>
 </p>
 
-1. The key turns amber. Tap it, and a card on your screen shows the exact command.
+1. The key turns amber. Tap it, and a card on your screen shows the request.
 2. Press **Approve** or **Decline**. Or hold **Decline** to answer at the computer instead.
 3. That session goes on, and the others keep waiting.
+
+> [!WARNING]
+> **A command is shown in full. A file change is not.** For an edit, the card names the file and says how many lines change, but it doesn't show the new text. To read the change first, hold **Decline** and answer at the computer.
 
 If the pad is unplugged, the companion is stopped, or you don't answer in time, the agent shows its normal prompt. A failure never counts as a yes.
 
@@ -523,7 +526,7 @@ Locking doesn't make the pad safe on a computer that is already hacked. A progra
 | Approve does nothing | It only counts while the request is visible. Select the amber key, and close anything that covers the card |
 | Amber blinks slowly | The pad can't answer this one. It's a question, or too long to show in full. Answer it at the computer |
 | The card shows something like `<U+043E>` | That character can't be seen or looks like another one, so the card shows its code. Read that command with care |
-| No key ever turns amber | Something has to show the request. Turn the card on under `[card]`, or set `require_view = false` |
+| No key ever turns amber | Something has to show you the request. On Windows, turn the card on under `[card]`. On macOS and Linux there is no card, so the pad needs [its own screen](#the-optional-screen) |
 | Codex doesn't show its prompt | It waits 30 seconds for the pad first. Hold Decline to get it at once |
 | Enter or Shift+Tab does nothing | They could approve something by accident, so the pad holds them back while a request waits in another window |
 | Double press raises the window but not the right tab | Windows doesn't let agentdeck choose a tab in Windows Terminal, or one of several VS Code windows |
@@ -541,15 +544,15 @@ Locking doesn't make the pad safe on a computer that is already hacked. A progra
 
 ## Your data
 
-- Nothing leaves your computer unless you turn on `[network]`. Then it goes only to computers you paired, over Tailscale.
-- Prompts, code and commands are never written to disk. The log holds a short piece of the session id, the folder name and the state.
+- Nothing leaves your computer unless you [connect it to another one](#other-computers). Then a joined computer sends its session states, folders and requests, with the full command, to the computer with the pad. That goes over Tailscale and to no one else.
+- Prompts, code and commands are never written to disk. The log holds a short piece of the session id, the folder name and the state. `sessions.json` holds the full session id, so that each session gets its key back after a restart. Look through a log before you share it, because an error can contain your user name.
 - The [design notes](docs/design.md) explain how it all works and what it can't do.
 
 ## What has been tested
 
 | Part | State |
 |---|---|
-| Approving, declining, answering on the screen, Esc and not answering, with the real Claude Code 2.1.358 and Codex 0.178.0 on Windows | Tried by hand with a simulated pad |
+| Approving, declining, answering on the screen, Esc and not answering, with the real Claude Code 2.1.358 and Codex 0.178.0 on Windows | Tried by hand with a simulated pad, before the last round of safety fixes. Those have automatic tests |
 | Engine, companion, hook program, installer, networking | Automatic tests on Windows and Ubuntu |
 | Firmware logic | Automatic tests on a computer, with stand-ins for the board |
 | Firmware on a real Pico 2 | **Not tested** |

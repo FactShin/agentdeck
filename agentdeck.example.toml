@@ -15,7 +15,8 @@ forget_after = "3h"
 codex_wait = "30s"  # at most 1m40s
 claude_wait = "9m"  # at most 9m30s
 claude_subagent_wait = "30s"
-# Only approve what the pop-up card or the pad's screen is showing.
+# Only approve what the pop-up card or the pad's screen is showing. With false,
+# Approve also allows requests that nothing has shown you.
 require_view = true
 # Hold back keys such as Enter while a request is waiting somewhere else.
 guard_keys = true

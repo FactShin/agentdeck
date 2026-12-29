@@ -96,7 +96,7 @@ func (s space) card(x, y, z, w, h float64, title string, body func()) {
 func approval(t theme) *canvas {
 	const loop = 9
 	c := newCanvas(t, 800, 1100, "From amber to settled",
-		"Three steps. One: agent key 2 turns amber and a card shows the exact command, npm test in the folder web-shop. Two: you press Approve, which counts only for the request you can see. Three: key 2 turns blue and that session goes on. No other session changes.")
+		"Three steps. One: agent key 2 turns amber and a card shows the request, the command npm test in the folder web-shop. Two: you press Approve, which counts only for the request you can see. Three: key 2 turns blue and that session goes on. No other session changes.")
 	c.deskGrid(point{210, 250}, 84)
 	c.heading("From amber to settled", "")
 	c.rise(84)
@@ -119,7 +119,7 @@ func approval(t theme) *canvas {
 			c.write(515, y+42+29*float64(j), 17.5, left, c.dim, l)
 		}
 	}
-	step(1, 225, amber, "It asks", "The key turns amber.", "The card shows the", "exact command.")
+	step(1, 225, amber, "It asks", "The key turns amber.", "The card shows what", "it wants to do.")
 	step(2, 545, c.ink, "You press", "Approve counts only", "for the request you", "can see.")
 	step(3, 860, blue, "It's settled", "That session goes on.", "No other one moves.")
 
