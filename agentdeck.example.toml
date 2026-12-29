@@ -1,0 +1,110 @@
+# agentdeck settings. "agentdeck install" makes the folder .agentdeck in your home
+# folder. Copy this file there as agentdeck.toml and change what you like. Every
+# line here shows the default, so you can delete the ones you don't need. After a
+# change, run "agentdeck stop" and start agentdeck again.
+
+# "hub" on the computer the pad is plugged into, "satellite" on the others.
+role = "hub"
+
+# Forget a session after this long without activity. It never drops one that is
+# holding a request, or that is working in a program agentdeck can still see.
+forget_after = "3h"
+
+[approvals]
+# How long the agent waits for the pad before it shows its own prompt.
+codex_wait = "30s"  # at most 1m40s
+claude_wait = "9m"  # at most 9m30s
+claude_subagent_wait = "30s"
+# Only approve what the pop-up card or the pad's screen is showing. With false,
+# Approve also allows requests that nothing has shown you.
+require_view = true
+# Hold back keys such as Enter while a request is waiting somewhere else.
+guard_keys = true
+
+[card]
+# The small window that shows what you are about to approve. Windows only.
+# Without it, and without a screen on the pad, nothing can be approved while
+# require_view is on.
+enabled = true
+# top-left, top-right, bottom-left or bottom-right
+corner = "bottom-right"
+
+[colors]
+idle = "#ffffff"
+working = "#0050ff"
+waiting = "#ff8c00"
+done = "#00c83c"
+error = "#ff0000"
+
+[timing]
+hold = "600ms"
+double_press = "350ms"
+
+# ---------------------------------------------------------------- controls ---
+#
+# An action is one of:
+#   "approve"         allow the request showing on the selected key
+#   "decline"         refuse it
+#   "to_screen"       hand it to the agent's own prompt
+#   "new_session"     open a new session in the selected session's folder
+#   "focus_window"    bring the selected session's window to the front
+#   "forget_session"  take the session off the pad
+#   "key:Ctrl+Alt+K"  press a key combination
+#   "none"
+#
+# Key names: A to Z, 0 to 9, F1 to F24, Enter, Escape, Tab, Space, Backspace,
+# Delete, Insert, Home, End, PageUp, PageDown, Up, Down, Left, Right, Minus,
+# Equal. Join them with + after Ctrl, Shift, Alt or Win (Cmd on a Mac).
+
+[controls.agent_keys] # a tap always selects
+double = "focus_window"
+hold = "forget_session"
+
+[controls.command_1] # reasoning effort, the same shortcut in both tools
+tap = "key:Shift+Up"
+hold = "key:Shift+Down"
+
+[controls.command_2]
+tap = "approve"
+
+[controls.command_3]
+tap = "decline"
+hold = "to_screen"
+
+[controls.command_4]
+tap = "new_session"
+
+[controls.command_5] # push to talk: set the same key in your dictation app
+while_held = "key:F13"
+
+[controls.command_6]
+tap = "key:Enter"
+
+[controls.knob]
+left = "key:PageUp"
+right = "key:PageDown"
+# Used while the selected session is waiting for an answer at the computer.
+left_waiting = "key:Up"
+right_waiting = "key:Down"
+press = "key:Enter"
+
+[controls.stick]
+up = "key:Shift+Tab"
+down = "key:Escape"
+left = "key:Ctrl+Home"
+right = "key:Ctrl+End"
+press = "none"
+
+# ------------------------------------------------------------- new session ---
+# The program and its arguments, one per entry. {cwd} becomes the folder.
+
+[new_session]
+claude = ["wt.exe", "-d", "{cwd}", "claude"]
+codex = ["wt.exe", "-d", "{cwd}", "codex"]
+
+# --------------------------------------------------------- other computers ---
+
+[network]
+# Accept your other computers over Tailscale. Off means nothing listens.
+enabled = false
+port = 47615
