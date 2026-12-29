@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>agentdeck simulator</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="top">
+  <h1>agentdeck <span>simulator</span></h1>
+  <p id="link" class="link" role="status">Connecting</p>
+</header>
+
+<p class="notice"><strong>This is a simulation.</strong> The sessions here are made up. Nothing on this page can approve a real request.</p>
+
+<main>
+
+<section class="bench" aria-label="The pad">
+  <div class="pad" id="pad">
+
+    <div class="cell knob">
+      <button class="knob-cap" data-control="kp" aria-label="Knob, press"><span class="mark" id="mark"></span></button>
+      <button class="nudge left" data-turn="kl" aria-label="Knob, turn left">&#x25c2; <kbd>Z</kbd></button>
+      <kbd class="knob-hint">C</kbd>
+      <button class="nudge right" data-turn="kr" aria-label="Knob, turn right"><kbd>X</kbd> &#x25b8;</button>
+    </div>
+    <button class="cell agent" data-control="a1"></button>
+    <button class="cell agent" data-control="a2"></button>
+    <div class="cell stick" id="stick">
+      <span class="stick-cap" aria-hidden="true"></span>
+      <button class="way up" data-control="ju" aria-label="Stick up"></button>
+      <button class="way left" data-control="jl" aria-label="Stick left"></button>
+      <button class="way middle" data-control="jp" aria-label="Stick, press"></button>
+      <button class="way right" data-control="jr" aria-label="Stick right"></button>
+      <button class="way down" data-control="jd" aria-label="Stick down"></button>
+    </div>
+
+    <button class="cell agent" data-control="a3"></button>
+    <button class="cell agent" data-control="a4"></button>
+    <button class="cell agent" data-control="a5"></button>
+    <button class="cell agent" data-control="a6"></button>
+
+    <button class="cell command" data-control="c1"></button>
+    <button class="cell command" data-control="c2"></button>
+    <button class="cell command" data-control="c3"></button>
+    <button class="cell command" data-control="c4"></button>
+
+    <div class="cell plate" aria-hidden="true">agentdeck<br>not a real pad</div>
+    <button class="cell command wide" data-control="c5"></button>
+    <button class="cell command" data-control="c6"></button>
+
+  </div>
+  <p class="keys">
+    The letters on the keys work on your keyboard. Arrow keys move the stick and <kbd>V</kbd> presses it.
+    You can also scroll or drag on the knob.
+  </p>
+</section>
+
+<div class="side">
+
+  <section class="card" aria-labelledby="card-title">
+    <div class="card-top">
+      <span class="lamp" id="card-lamp"></span>
+      <div>
+        <h2 id="card-title">No session selected</h2>
+        <p id="card-where">Press a lit key to select its session.</p>
+      </div>
+      <p class="card-state" id="card-state"></p>
+    </div>
+    <div id="request" hidden>
+      <h3 id="request-title"></h3>
+      <p id="request-summary"></p>
+      <pre id="request-detail"></pre>
+      <p class="request-foot"><span id="request-left"></span><span id="request-queued"></span></p>
+    </div>
+    <p id="waiting" hidden></p>
+  </section>
+
+  <section id="script" aria-labelledby="script-title" hidden>
+    <h2 id="script-title">Fake sessions</h2>
+    <fieldset class="pick">
+      <legend>Session</legend>
+      <label><input type="radio" name="session" value="1" checked><span>1</span></label>
+      <label><input type="radio" name="session" value="2"><span>2</span></label>
+      <label><input type="radio" name="session" value="3"><span>3</span></label>
+      <label><input type="radio" name="session" value="4"><span>4</span></label>
+      <label><input type="radio" name="session" value="5"><span>5</span></label>
+      <label><input type="radio" name="session" value="6"><span>6</span></label>
+    </fieldset>
+    <div class="actions">
+      <button data-action="start">Start Claude Code</button>
+      <button data-action="start_codex">Start Codex</button>
+    </div>
+    <div class="actions">
+      <button data-action="work">Work</button>
+      <button data-action="ask">Ask for approval</button>
+      <button data-action="question">Ask a question</button>
+      <button data-action="finish">Finish</button>
+      <button data-action="fail">Fail</button>
+      <button data-action="end">End</button>
+    </div>
+    <p id="script-result" class="result" role="status"></p>
+  </section>
+
+  <section id="screen" aria-labelledby="screen-title" hidden>
+    <h2 id="screen-title">The pad's screen</h2>
+    <pre id="screen-text"></pre>
+  </section>
+
+</div>
+
+<section class="log" aria-labelledby="typed-title">
+  <h2 id="typed-title">Keys the pad would type</h2>
+  <p id="holding" hidden></p>
+  <ol id="typed"></ol>
+  <p id="typed-none">None yet.</p>
+</section>
+
+</main>
+
+<p id="announce" class="unseen" role="status"></p>
+<noscript><p class="notice">This page needs JavaScript.</p></noscript>
+</body>
+</html>
