@@ -4,10 +4,13 @@
 //	privacycheck message FILE    check a commit message
 //	privacycheck history         check every version of every file, and every commit
 //
+// install.sh in this folder makes Git run it before each commit and merge.
+//
 // It knows general patterns (emails, home folders, addresses, tokens, session
 // ids). It also looks up this computer's user name and machine name when it
-// runs, and reads extra words from .private-words, which git ignores. A finding
-// names the file, line and rule but never repeats the matched text.
+// runs, and reads extra words from .git/private-words, one on each line. No branch
+// can change that file. A finding names the file, line and rule but never repeats
+// the matched text.
 package main
 
 import (
@@ -98,7 +101,7 @@ func okTailnet(m string) bool {
 func okUUID(m string) bool { return strings.HasPrefix(m, "00000000-") }
 
 // localWords are the names this computer would leak, plus the user's own list.
-func localWords(root string) []string {
+func localWords(gitDir string) []string {
 	seen := map[string]bool{}
 	var words []string
 	add := func(w string) {
@@ -118,7 +121,7 @@ func localWords(root string) []string {
 		add(h)
 		add(strings.SplitN(h, ".", 2)[0])
 	}
-	if b, err := os.ReadFile(filepath.Join(root, ".private-words")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(gitDir, "private-words")); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(l), "#") {
 				add(l)
@@ -308,11 +311,12 @@ func checkTag(name, data string, words []string) []finding {
 }
 
 func run(args []string) ([]finding, error) {
-	top, err := git("rev-parse", "--show-toplevel")
+	// The shared one, so that linked worktrees use the same words.
+	dir, err := git("rev-parse", "--git-common-dir")
 	if err != nil {
 		return nil, err
 	}
-	words := localWords(strings.TrimSpace(string(top)))
+	words := localWords(strings.TrimSpace(string(dir)))
 	switch {
 	case len(args) == 1 && args[0] == "staged":
 		return checkStaged(words)

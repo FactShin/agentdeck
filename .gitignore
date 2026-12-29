@@ -11,9 +11,6 @@ agentdeck.toml
 *.token
 pairing/
 
-# Words the privacy check must never let through. Personal by nature.
-.private-words
-
 # Runtime files
 *.log
 logs/

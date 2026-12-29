@@ -1,0 +1,4 @@
+#!/bin/sh
+check="$(dirname "$0")/privacycheck"
+[ -s "$check" ] || { echo "The privacy check is missing. Run: sh tools/privacycheck/install.sh" >&2; exit 1; }
+exec "$check" message "$1"

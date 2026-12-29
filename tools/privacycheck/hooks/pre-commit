@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stops a commit that would publish personal data. Set up by
+# tools/privacycheck/install.sh, which also uses it before a merge.
+check="$(dirname "$0")/privacycheck"
+# The shell runs an empty file as a script that does nothing.
+[ -s "$check" ] || { echo "The privacy check is missing. Run: sh tools/privacycheck/install.sh" >&2; exit 1; }
+exec "$check" staged

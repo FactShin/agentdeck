@@ -1,3 +1,0 @@
-#!/bin/sh
-PATH="$PATH:/c/Program Files/Go/bin:/usr/local/go/bin"
-exec go run ./tools/privacycheck message "$1"
