@@ -20,10 +20,16 @@ var settings = settingTable()
 
 var agentKeys = []engine.Control{"a1", "a2", "a3", "a4", "a5", "a6"}
 
+// The hooks give up after 110 and 590 seconds, see internal/install. A little
+// of that is needed to let go in time.
+const (
+	longestCodexWait  = 100 * time.Second
+	longestClaudeWait = 9*time.Minute + 30*time.Second
+)
+
 const (
 	shortestWait       = 5 * time.Second
 	longestWait        = 5 * time.Minute
-	longestClaudeWait  = 10 * time.Minute
 	commandKeys        = 6
 	lowestPort         = 1024
 	highestPort        = 65535
@@ -42,7 +48,7 @@ func settingTable() map[string]setter {
 			shortestForget, longestForget),
 
 		"approvals.codex_wait": duration(func(c *Config) *time.Duration { return &c.Approvals.CodexWait },
-			shortestWait, longestWait),
+			shortestWait, longestCodexWait),
 		"approvals.claude_wait": duration(func(c *Config) *time.Duration { return &c.Approvals.ClaudeWait },
 			shortestWait, longestClaudeWait),
 		"approvals.claude_subagent_wait": duration(func(c *Config) *time.Duration { return &c.Approvals.ClaudeSubagentWait },

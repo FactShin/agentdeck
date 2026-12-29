@@ -34,6 +34,7 @@ type timing struct {
 	retryMin time.Duration // before a satellite connects again
 	retryMax time.Duration
 	listen   time.Duration // between checks of this computer's address
+	alive    time.Duration // between checks of the agents' processes
 }
 
 func (t timing) orDefault() timing {
@@ -47,6 +48,7 @@ func (t timing) orDefault() timing {
 		retryMin: time.Second,
 		retryMax: 15 * time.Second,
 		listen:   5 * time.Second,
+		alive:    10 * time.Second,
 	}
 }
 

@@ -25,6 +25,20 @@ type CardContent struct {
 	Warning       string
 }
 
+// CardEvents tell what the user can see. All of them have to be set.
+type CardEvents struct {
+	// Shown is called once the whole request with that tag is painted and can
+	// be seen, and again if that is so again after Hidden.
+	Shown func(tag string)
+	// Hidden is called when that is no longer so: the card was hidden, changed
+	// or closed, its time ran out, another window covers it, the session was
+	// locked or the display went off.
+	Hidden func()
+	// TooLong is called for a request that the card cannot show in full. It
+	// can be called more than once.
+	TooLong func(tag string)
+}
+
 func (c CardContent) empty() bool { return c == CardContent{} }
 
 // sameRequest reports whether approving means the same thing for both.
@@ -60,8 +74,9 @@ type block struct {
 // blocks lists what the card says, top to bottom. With tooLong set it says
 // that the request does not fit instead of showing a part of it. complete is
 // false when the text does not tell the user everything about the request.
-func (c CardContent) blocks(tooLong bool) (list []block, complete bool) {
+func (c CardContent) blocks(tooLong bool, unclear func(textStyle, rune) bool) (list []block, complete bool) {
 	add := func(style textStyle, text string) {
+		text = visibleText(text, style == styleCode, func(r rune) bool { return unclear(style, r) })
 		if text != "" {
 			list = append(list, block{style, text})
 		}
@@ -79,13 +94,13 @@ func (c CardContent) blocks(tooLong bool) (list []block, complete bool) {
 	default:
 		add(styleText, c.toolLine())
 		if c.Summary != c.Detail {
-			add(styleText, visibleText(c.Summary, false))
+			add(styleText, c.Summary)
 		}
-		add(styleCode, visibleText(strings.TrimRight(c.Detail, "\r\n"), true))
+		add(styleCode, strings.TrimRight(c.Detail, "\r\n"))
 	}
 	complete = !tooLong && (hasDetails || !request)
 
-	add(styleWarning, visibleText(c.Warning, false))
+	add(styleWarning, c.Warning)
 	if request && complete {
 		add(styleText, textApprove)
 	}
@@ -108,14 +123,14 @@ func (c CardContent) title() string {
 	if c.Computer != "" {
 		parts = append(parts, "on "+c.Computer)
 	}
-	return visibleText(strings.Join(parts, "  \u00b7  "), false)
+	return strings.Join(parts, "  \u00b7  ")
 }
 
 func (c CardContent) toolLine() string {
 	if c.ToolName == "" {
 		return ""
 	}
-	return "Wants to use " + visibleText(c.ToolName, false)
+	return "Wants to use " + c.ToolName
 }
 
 func (c CardContent) queueLine() string {

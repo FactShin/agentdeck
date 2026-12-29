@@ -11,16 +11,16 @@ import (
 
 func TestHome(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv(homeVariable, filepath.Join(dir, "a", "..", "b"))
+	t.Setenv(HomeVariable, filepath.Join(dir, "a", "..", "b"))
 	if got, err := Home(); err != nil || got != filepath.Join(dir, "b") {
 		t.Errorf("got %q, %v", got, err)
 	}
-	t.Setenv(homeVariable, filepath.Join("some", "folder"))
+	t.Setenv(HomeVariable, filepath.Join("some", "folder"))
 	if got, err := Home(); err == nil {
 		t.Errorf("a relative path gave %q", got)
 	}
 
-	t.Setenv(homeVariable, "")
+	t.Setenv(HomeVariable, "")
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	if got, err := Home(); err != nil || got != filepath.Join(dir, ".agentdeck") {

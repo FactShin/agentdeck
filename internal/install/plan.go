@@ -212,13 +212,28 @@ func followLinks(path string) (string, error) {
 	if err == nil {
 		return real, nil
 	}
-	if _, linkErr := os.Lstat(path); linkErr == nil {
-		return "", errors.New("it is a link to a file that cannot be found")
-	}
-	if errors.Is(err, fs.ErrNotExist) {
+	// Go can't follow a folder that is a Windows junction. The system can, so
+	// only the file itself matters: is it there, and is it a link?
+	info, linkErr := os.Lstat(path)
+	switch {
+	case errors.Is(linkErr, fs.ErrNotExist):
+		return path, nil
+	case linkErr != nil:
+		return "", linkErr
+	case info.Mode()&fs.ModeSymlink == 0:
 		return path, nil
 	}
-	return "", err
+	// Elsewhere there are no junctions, so the link leads nowhere.
+	if runtime.GOOS == "windows" {
+		target, err := os.Readlink(path)
+		if err == nil && !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink == 0 {
+			return target, nil
+		}
+	}
+	return "", errors.New("it is a link to a file that cannot be found")
 }
 
 func (c *Change) removeOurs(doc *document, keep func(event string) bool) {

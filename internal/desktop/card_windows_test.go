@@ -59,9 +59,12 @@ func openTestCard(t *testing.T) *testCard {
 	c := &testCard{events: make(chan string, 100)}
 	c.seen.Store(true)
 	c.Card = &Card{
-		corner:   "bottom-right",
-		onShown:  func(tag string) { c.events <- "shown " + tag },
-		onHidden: func() { c.events <- "hidden" },
+		corner: "bottom-right",
+		events: CardEvents{
+			Shown:   func(tag string) { c.events <- "shown " + tag },
+			Hidden:  func() { c.events <- "hidden" },
+			TooLong: func(tag string) { c.events <- "too long " + tag },
+		},
 		prepare:  hiddenDesktop(t),
 		onScreen: func(w windows.HWND) bool { return c.seen.Load() && windows.IsWindowVisible(w) },
 	}
@@ -126,7 +129,7 @@ func TestCardReportsWhatIsOnShow(t *testing.T) {
 	c.expect(t, "hidden", "shown 0c44")
 
 	c.Set(tagged("91aa", strings.Repeat("too long ", 20000)))
-	c.expect(t, "hidden")
+	c.expect(t, "hidden", "too long 91aa")
 	c.expectNothing(t)
 
 	c.Set(tagged("", "nothing to approve"))
@@ -212,9 +215,11 @@ func TestCallbacksMayUseTheCard(t *testing.T) {
 	var c *Card
 	closed := make(chan struct{})
 	c = &Card{
-		corner:   "top-left",
-		onShown:  func(string) { c.Set(CardContent{}) },
-		onHidden: func() { c.Close(); close(closed) },
+		corner: "top-left",
+		events: CardEvents{
+			Shown:  func(string) { c.Set(CardContent{}) },
+			Hidden: func() { c.Close(); close(closed) },
+		},
 		prepare:  hiddenDesktop(t),
 		onScreen: windows.IsWindowVisible,
 	}
@@ -233,14 +238,13 @@ func TestInvisibleDesktopDoesNotCount(t *testing.T) {
 	c := openTestCard(t)
 	c.onScreen = visibleToUser
 	c.Set(tagged("7be1", "npm test"))
+	// Without a window that is marked visible, this test proves nothing.
+	waitFor(t, "the window", func() bool { return windows.IsWindowVisible(c.hwnd) })
 	c.expectNothing(t)
-	if !windows.IsWindowVisible(c.hwnd) {
-		t.Fatal("the window should be marked visible, or this test proves nothing")
-	}
 }
 
 func TestNewCardRefusesUnknownCorner(t *testing.T) {
-	if c, err := NewCard("middle", nil, nil); err == nil || c != nil {
+	if c, err := NewCard("middle", CardEvents{}); err == nil || c != nil {
 		t.Errorf("got %v, %v", c, err)
 	}
 }
@@ -296,7 +300,11 @@ func TestCardOnScreen(t *testing.T) {
 		t.Skip("set AGENTDECK_SHOW_CARD to a folder to see the card")
 	}
 	events := make(chan string, 100)
-	c, err := NewCard("bottom-right", func(tag string) { events <- "shown " + tag }, func() { events <- "hidden" })
+	c, err := NewCard("bottom-right", CardEvents{
+		Shown:   func(tag string) { events <- "shown " + tag },
+		Hidden:  func() { events <- "hidden" },
+		TooLong: func(string) {},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,4 +385,70 @@ func capture(t *testing.T, hwnd windows.HWND) *image.RGBA {
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}
 	return img
+}
+
+func TestCardSaysBeforehandWhatDoesNotFit(t *testing.T) {
+	c := openTestCard(t)
+	c.Check(tagged("0c44", "npm test"))
+	c.expectNothing(t)
+	c.Check(tagged("91aa", strings.Repeat("echo step\n", 300)))
+	c.expect(t, "too long 91aa")
+	if windows.IsWindowVisible(c.hwnd) {
+		t.Error("only looking showed the card")
+	}
+}
+
+// These are drawn like something else, or like nothing, by the fonts that come
+// with Windows 11.
+func TestLookAlikesOnThisComputer(t *testing.T) {
+	s := &screen{dpi: defaultDPI}
+	s.makeFonts()
+	defer s.release()
+	const (
+		alike   = "\u0430\u0435\u043e\u0440\u0441\u0456\u03bf\u037e\u01c0\u2010\u201a\ua789"
+		nothing = "\u1ce1\u1cf7\uaae0\uaaf4"
+		clear   = "\u00e9\u00f1\u00fc\u00df\u0436\u044f\u03bb\u03c8\u4e2d\u6587\uac00\u3042\U0001f600\u2014\u201c\u2192\u2713\u00b7"
+	)
+	for _, r := range alike + nothing {
+		if !s.unclear(styleCode, r) {
+			t.Errorf("%U passes for itself", r)
+		}
+	}
+	for _, r := range clear {
+		if s.unclear(styleCode, r) {
+			t.Errorf("%U is written as a code", r)
+		}
+	}
+	for _, r := range "\u0430\u0435\u043e\u0440\u0441\u0456" {
+		if !s.unclear(styleText, r) {
+			t.Errorf("%U passes for itself in a file name", r)
+		}
+	}
+	for _, r := range "\u00e9\u0436\u4e2d\u00b7\u2019\u201c\u2026" {
+		if s.unclear(styleText, r) || s.unclear(styleTitle, r) {
+			t.Errorf("%U is written as a code in a file name", r)
+		}
+	}
+}
+
+func TestAccentsStayOnTheirLine(t *testing.T) {
+	s := &screen{dpi: defaultDPI}
+	s.makeFonts()
+	defer s.release()
+	top, height := s.heights[styleCode]/2, s.heights[styleCode]
+	shaped, ok := shape(s.dc, s.fonts[styleCode], styleCode, "e"+strings.Repeat("\u0305\u0332", 40))
+	if !ok {
+		t.Fatal("could not shape the text")
+	}
+	defer shaped.free()
+	for i := range s.proof.pixels {
+		s.proof.pixels[i] = 0xff
+	}
+	shaped.draw(1, top, height)
+	row := len(s.proof.pixels) / (2 * s.heights[styleTitle])
+	for i, p := range s.proof.pixels {
+		if y := i / row; p != 0xff && (y < top || y >= top+height) {
+			t.Fatalf("there is ink in row %d, the line is %d to %d", y, top, top+height)
+		}
+	}
 }

@@ -111,10 +111,13 @@ func TestReplayForgets(t *testing.T) {
 	var s sessions
 	now := time.Now()
 	s.record(event("quiet", wire.KindDone), now)
-	s.record(event("busy", wire.KindWorking), now)
+	busy := event("busy", wire.KindWorking)
+	busy.PID = 7
+	s.record(busy, now)
+	s.record(event("unknown", wire.KindWorking), now) // no process to look for
 	s.record(event("over", wire.KindEnd), now)
-	if got := s.replay(now, time.Hour); len(got) != 3 {
-		t.Fatalf("got %d sessions, want all three", len(got))
+	if got := s.replay(now, time.Hour); len(got) != 4 {
+		t.Fatalf("got %d sessions, want all four", len(got))
 	}
 	if got := s.replay(now.Add(2*time.Hour), time.Hour); len(got) != 1 || got[0].Session != "00000000-busy" {
 		t.Fatalf("later got %+v", got)

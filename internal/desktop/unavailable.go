@@ -12,7 +12,7 @@ import (
 type Card struct{}
 
 // NewCard always fails on this system.
-func NewCard(corner string, onShown func(tag string), onHidden func()) (*Card, error) {
+func NewCard(corner string, _ CardEvents) (*Card, error) {
 	if err := checkCorner(corner); err != nil {
 		return nil, err
 	}
@@ -21,6 +21,9 @@ func NewCard(corner string, onShown func(tag string), onHidden func()) (*Card, e
 
 // Set does nothing on this system.
 func (*Card) Set(CardContent) {}
+
+// Check does nothing on this system.
+func (*Card) Check(CardContent) {}
 
 // Close does nothing on this system.
 func (*Card) Close() {}

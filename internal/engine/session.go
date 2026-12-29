@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"agentdeck/internal/wire"
 )
@@ -85,22 +87,39 @@ func (s *session) update(now time.Time, ev wire.Event) {
 	}
 	// The folder names the session, so it stays the same when the agent moves
 	// to a subfolder later. Codex tool events give the folder of the command,
-	// so they only count while nothing better is known.
+	// so they only count while nothing better is known. While a request is held
+	// the name stays, because the user may be reading it next to the command.
 	tells := ev.Agent == "" && (ev.Kind == wire.KindStart || ev.Kind == wire.KindPrompt && !s.named)
-	if ev.Cwd != "" && (tells || s.folder == "") {
+	if ev.Cwd != "" && len(s.held) == 0 && (tells || s.folder == "") {
 		s.cwd, s.folder = ev.Cwd, folderName(ev.Cwd)
 		s.named = tells
 	}
 }
 
-// detail is the text of a request, with the folder in front if it is not the
-// one the session is known by.
+// detail is the text of a request, with the folder in front unless it is
+// certainly the one the session is known by. After a restart only the name of
+// that is known, and "/" has no name at all.
 func (s *session) detail(ev wire.Event) string {
 	text := ev.Request.Detail
-	if text == "" || ev.Cwd == "" || trimPath(ev.Cwd) == trimPath(s.cwd) {
+	known := s.cwd != "" && s.folder != "" && trimPath(ev.Cwd) == trimPath(s.cwd)
+	if text == "" || ev.Cwd == "" || known {
 		return text
 	}
-	return "In " + ev.Cwd + ":\n" + text
+	return "In " + oneLine(ev.Cwd) + ":\n" + text
+}
+
+// oneLine writes line breaks as codes. Folder names on Linux and macOS can hold
+// them, and could then pass for a part of the command.
+func oneLine(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // isLate reports whether an event was made before the last turn change but

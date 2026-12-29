@@ -187,6 +187,9 @@ func serviceUnit(exe string, args []string) (string, error) {
 	}
 	return `[Unit]
 Description=agentdeck companion
+# Give up when it cannot start, for example because of a mistake in the settings.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=` + strings.Join(words, " ") + `

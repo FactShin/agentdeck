@@ -416,11 +416,13 @@ func TestKeysAndNope(t *testing.T) {
 		r.pad.SendKeys(nil, false, "")
 		r.pad.SendKeys([]byte{225, 82}, false, "c1")
 		r.pad.SendKeys([]byte{104}, true, "c5")
+		r.pad.ReleaseKeys("c5")
 		r.pad.Nope(7)
 		r.pad.Nope(3)
 		for _, want := range []map[string]any{
 			{"t": "key", "n": n, "e": "tap", "k": []any{225.0, 82.0}},
 			{"t": "key", "n": n, "e": "hold", "k": []any{104.0}, "c": "c5"},
+			{"t": "key", "n": n, "e": "release", "c": "c5"},
 		} {
 			if got := d.next("key"); !reflect.DeepEqual(got, want) {
 				t.Errorf("key message = %v, want %v", got, want)

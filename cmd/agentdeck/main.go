@@ -17,6 +17,7 @@ const usage = `agentdeck shows your Claude Code and Codex sessions on the pad.
   agentdeck run --sim           show your real sessions on a simulated pad (view only)
   agentdeck sim                 try a simulated pad with made-up sessions
   agentdeck status              show what a running companion is doing
+  agentdeck stop                stop a running companion, also one that started at login
 
   agentdeck install             copy the programs to ~/.agentdeck and add the hooks
   agentdeck uninstall           remove the hooks and the login start again
@@ -39,6 +40,7 @@ var commands = map[string]command{
 	"run":       cmdRun,
 	"sim":       cmdSim,
 	"status":    cmdStatus,
+	"stop":      cmdStop,
 	"install":   cmdInstall,
 	"uninstall": cmdUninstall,
 	"autostart": cmdAutostart,

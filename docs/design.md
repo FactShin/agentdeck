@@ -56,7 +56,8 @@ A session is identified by computer, tool and session id. Subagents share their 
 - **model_failed** (Codex) becomes `error` only if no other model event arrives for that session within 8 seconds.
 - **end** frees the key. If the same process starts another session within 5 seconds (as `/clear` does), the new one takes over the key.
 - Pressing a key on a `done` or `error` session marks it as looked at and sets `idle`.
-- A session is dropped when its process is gone, or after `forget_after` with no events. One that is working stays if the companion can see that its process runs, which it cannot for other computers. One with a held request always stays. Codex does not reliably say when a session ends, so the hook looks for the Codex process that started it.
+- A session is dropped when its process is gone, or after `forget_after` with no events. One that is working stays if the companion can see that its process runs. For another computer the satellite there looks, and tells the hub when the process is gone. One with a held request always stays. Codex does not reliably say when a session ends, so the hook looks for the Codex process that started it.
+- Another computer can have at most 64 sessions. Its sessions leave the pad within a few seconds after it is unpaired.
 - After a restart of the companion, sessions keep their keys. One that was waiting comes back as `screen`, because its prompt may still be there. One that was working comes back `idle`.
 
 ## Which session gets a key
@@ -72,11 +73,11 @@ A session is identified by computer, tool and session id. Subagents share their 
 1. The agent starts `agentdeck-hook` for a permission request. The hook makes a random id, sends the request, and keeps its connection open. **The open connection is the request.** If it closes, the request is gone.
 2. The hub decides at once whether to hold it. It replies "no decision" immediately when any of these is true:
    - no real pad is connected
-   - neither the pop-up card nor a pad screen is there to show it
+   - neither the pop-up card nor a pad screen can show it in full
    - the session has no key
    - the request came from a computer without approve permission
    - the tool needs a real answer rather than a yes: questions, plans, `write_stdin`
-   - the command is too long to show in full, hides a part of itself in blank space, or has fields the hook does not know
+   - the command hides a part of itself in blank space, or the request has fields that the hook or the hub does not know
 3. Otherwise the key turns amber. Selecting it shows the request on the pop-up card, and on the pad's screen if it has one.
 4. Approve counts only if all of these hold:
    - the press names the request tag that was showing
@@ -90,7 +91,11 @@ A session is identified by computer, tool and session id. Subagents share their 
 6. Holding Decline hands the request to the screen. So does running out of time.
 7. While it waits, the hook asks the companion every 5 seconds for its status on a second connection. After two misses it gives up, so a frozen companion cannot hold up the agent.
 
-The card and the pad's screen say which folder a command runs in if it is not the one the session is known by. The agent's own description of a command is marked as such, because it can say anything.
+The card and the pad's screen say which folder a command runs in unless it is certainly the one the session is known by. The name of a session does not change while one of its requests is open. The agent's own description of a command is marked as such, because it can say anything.
+
+### Characters that mislead
+
+The card writes a character as a code such as `<U+043E>` if a person could take it for another one or not see it at all. It draws each character off screen with its own font and compares the picture with those of the plain ASCII characters and with nothing. That catches a Cyrillic `о` in an English word and letters that leave no ink. A whole word in another alphabet stays readable if at least one of its letters looks like none of ours. More than three accents on one letter are written as codes too, and each line is cut off at its own edges, so nothing can paint over the line above. The pad's screen has only ASCII and writes everything else as codes.
 
 A session can have several requests open, because agents run tools in parallel. They queue, oldest first, and each needs its own press.
 
@@ -106,6 +111,8 @@ A session can have several requests open, because agents run tools in parallel. 
 
 Enter accepts a prompt in both tools. In Claude Code, Shift+Tab can approve a plan or allow an action for the whole session. So while any session on this computer is `asking` or `screen`, the pad holds back Enter and everything terminals treat as Enter (with any modifier, Ctrl+M and Ctrl+J), Shift+Tab, Space, letters and digits. The exception is when the selected session is the one waiting, its window is in front, and no other waiting session shares that window.
 
+A key that is held down, for example Space for dictation, is let go when such a prompt appears.
+
 Without the companion the pad cannot know any of this, so this guard only works while the companion is running.
 
 ## Private local socket
@@ -115,6 +122,7 @@ Without the companion the pad cannot know any of this, so this guard only works 
 - The hook connects to a Unix socket at `~/.agentdeck/run/hook.sock`. Go supports these on Windows.
 - `AGENTDECK_HOME` moves the whole folder. Tests and the simulator use it.
 - One connection carries one JSON line from the hook. For a request, one JSON line comes back.
+- `agentdeck status` and `agentdeck stop` use the same socket.
 
 The Go types are in [`internal/wire`](../internal/wire/wire.go).
 
@@ -123,12 +131,15 @@ The Go types are in [`internal/wire`](../internal/wire/wire.go).
 - Every companion makes its own key and self-signed certificate the first time it needs one.
 - `agentdeck pair` on the hub prints a one-time code, valid for 10 minutes and one use. It holds the hub's address, the hub certificate's fingerprint and a random secret. It asks once whether requests from that computer may be approved on the pad. The default answer is no.
 - `agentdeck join CODE` on the other computer connects, checks the hub's fingerprint, proves it has the secret, and hands over its own certificate.
+- Wrong tries do not use up the code. The secret is too long to guess, and a limit would let any computer on the tailnet cancel the code.
 - After that both sides use TLS 1.3 and accept only the certificate they paired with. There is no shared password.
 - The hub names a computer by its certificate. It ignores any name in the messages.
 - `agentdeck unpair NAME` ends the connection and forgets the certificate.
 - The pairing code holds the hub's address. If that address ever changes, the other computers have to be paired again.
 - The hub accepts connections only on its Tailscale address and only from Tailscale addresses. It keeps trying if Tailscale starts later, and moves if the address changes.
 - A satellite answers its own hooks at once when the link is down. Either side counts the link as lost after 5 seconds of silence. Every request held over a lost link becomes "no decision".
+- With every ping the hub checks that its own main loop still answers within 2 seconds. If not, it ends the link, because the other computer cannot see that.
+- A request or an answer with a field that this version does not know becomes "no decision".
 
 ## Pad messages
 
@@ -159,6 +170,7 @@ Controls: `a1` to `a6` agent keys, `c1` to `c6` command keys, `kp` knob press, `
 | `{"t":"st","n":"4c1d","k":"iwad--","m":"ccxc--","sel":3,"r":"7be1"}` | All six keys. `m` is `c` for Claude Code and `x` for Codex. `sel` is 0 when none is selected. Sent on every change and at least once a second |
 | `{"t":"key","n":"4c1d","e":"tap","k":[225,82]}` | Type these USB keyboard codes together |
 | `{"t":"key","n":"4c1d","e":"hold","k":[104],"c":"c5"}` | Hold them until control `c` is released |
+| `{"t":"key","n":"4c1d","e":"release","c":"c5"}` | Let go of what is held for `c5` now |
 | `{"t":"txt","n":"4c1d","l":0,"x":"claude  web-shop"}` | One line for the pad's screen, 20 characters at most, `l` from 0 to 11. A line stays until it is replaced |
 | `{"t":"show","n":"4c1d","r":"7be1"}` | Draw the lines sent so far. `r` is empty when no request is showing |
 | `{"t":"nope","n":"4c1d","k":3}` | That did nothing. Blink key 3, or all of them for 0 |
@@ -183,4 +195,4 @@ A two-inch 240 x 320 ST7789 SPI screen on pins the rest of the pad does not use.
 - A Windows notification can cover the card in the bottom right corner. Approve does nothing until it is gone.
 - Some prompts reach no hook at all, such as the site prompt in the Claude desktop app's browser pane or a Codex request for extra folder permissions. The key stays blue for those.
 - Opening a new session from the pad works only for sessions on the hub.
-- macOS and Linux are built and unit tested as satellites. The pop-up card and window focus exist only on Windows.
+- macOS and Linux work only as satellites, because the pop-up card and window focus exist only on Windows. The tests have run on Windows and Ubuntu, never on a Mac.

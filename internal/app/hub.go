@@ -20,11 +20,17 @@ import (
 const (
 	tickEvery = 50 * time.Millisecond
 	saveEvery = 5 * time.Second
+
+	// respondWithin has to be well below the silence after which a satellite
+	// counts the connection as lost.
+	respondWithin = 2 * time.Second
 )
 
 // Card is the pop-up window that shows what Approve would allow.
 type Card interface {
 	Set(desktop.CardContent)
+	// Check calls TooLong if the content would not fit.
+	Check(desktop.CardContent)
 	Close()
 }
 
@@ -40,7 +46,7 @@ type HubOptions struct {
 	Sandbox bool
 
 	// NewCard opens the pop-up card. Nil means there is none.
-	NewCard func(onShown func(tag string), onHidden func()) (Card, error)
+	NewCard func(desktop.CardEvents) (Card, error)
 	// Focuser raises windows. Nil means that is not available.
 	Focuser Focuser
 	// OpenTerminal starts a new session. Nil means that is not available.
@@ -77,8 +83,9 @@ type Hub struct {
 	shown     map[string]string // what each view is showing, by request tag
 	view      engine.View
 	drawn     bool
-	network   string // why the listener for other computers is off, if it is
+	network   string // why other computers can't connect, if they can't
 	sessions  sessionFiles
+	stop      context.CancelFunc // set by Run, before anything can call it
 }
 
 // NewHub prepares a hub. Run starts it.
@@ -127,12 +134,14 @@ func (h *Hub) Run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	h.stop = cancel
 
 	if h.o.NewCard != nil {
-		card, err := h.o.NewCard(
-			func(tag string) { h.call(func(now time.Time) { h.setShown(now, viewCard, tag) }) },
-			func() { h.call(func(now time.Time) { h.setShown(now, viewCard, "") }) },
-		)
+		card, err := h.o.NewCard(desktop.CardEvents{
+			Shown:   func(tag string) { h.call(func(now time.Time) { h.setShown(now, viewCard, tag) }) },
+			Hidden:  func() { h.call(func(now time.Time) { h.setShown(now, viewCard, "") }) },
+			TooLong: func(tag string) { h.call(func(now time.Time) { h.tooLongForCard(now, tag) }) },
+		})
 		if err != nil {
 			h.log.Warn("the pop-up card is not available", "reason", err)
 		} else {
@@ -154,6 +163,7 @@ func (h *Hub) Run(ctx context.Context) error {
 
 	loopCtx, stopLoop := context.WithCancel(context.Background())
 	go h.loop(loopCtx)
+	go h.forgetUnpaired(ctx)
 
 	err = <-served
 	cancel()
@@ -197,6 +207,96 @@ func (h *Hub) loop(ctx context.Context) {
 			return
 		}
 		h.draw(time.Now())
+	}
+}
+
+// checkRoom hands a new request over at once if no view can show it in full.
+func (h *Hub) checkRoom(now time.Time, tag string) {
+	s := h.engine.Held(tag)
+	switch {
+	case s == nil, h.pageShows, h.padState.HasScreen && pad.FitsScreen(*s, now):
+	case h.card != nil:
+		h.card.Check(cardContent(engine.View{Showing: s})) // may call tooLongForCard
+	default:
+		h.carryOut(h.engine.CannotShow(now, tag))
+	}
+}
+
+func (h *Hub) tooLongForCard(now time.Time, tag string) {
+	s := h.engine.Held(tag)
+	if s != nil && !(h.padState.HasScreen && pad.FitsScreen(*s, now)) {
+		h.carryOut(h.engine.CannotShow(now, tag))
+	}
+}
+
+// responds reports whether the loop still works. Other computers rely on it,
+// because they can't see this one freeze.
+func (h *Hub) responds() bool {
+	timeout := time.NewTimer(respondWithin)
+	defer timeout.Stop()
+	alive := make(chan struct{})
+	select {
+	case h.calls <- func(time.Time) { close(alive) }:
+	case <-h.done:
+		return false
+	case <-timeout.C:
+		return false
+	}
+	select {
+	case <-alive:
+		return true
+	case <-h.done:
+	case <-timeout.C:
+	}
+	return false
+}
+
+// forgetUnpaired takes the sessions of computers off the pad that are no
+// longer paired. Unpairing is another command, so nothing tells the hub.
+func (h *Hub) forgetUnpaired(ctx context.Context) {
+	store := tailnet.NewStore(h.o.Home, local.WritePrivate)
+	tick := time.NewTicker(saveEvery)
+	defer tick.Stop()
+	for {
+		found := make(chan map[string]bool, 1)
+		h.call(func(time.Time) {
+			names := map[string]bool{}
+			for _, s := range h.engine.Save() {
+				if s.Ref.Machine != "" {
+					names[s.Ref.Machine] = true
+				}
+			}
+			found <- names
+		})
+		select {
+		case names := <-found:
+			h.forgetAllBut(names, store)
+		case <-h.done:
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// forgetAllBut looks up the names. It changes nothing if the list of paired
+// computers can't be read right now.
+func (h *Hub) forgetAllBut(names map[string]bool, store *tailnet.Store) {
+	if len(names) == 0 {
+		return
+	}
+	peers, err := store.Peers()
+	if err != nil {
+		return
+	}
+	for _, p := range peers {
+		delete(names, p.Name)
+	}
+	for name := range names {
+		h.call(func(now time.Time) { h.carryOut(h.engine.Forget(now, name)) })
 	}
 }
 
@@ -286,7 +386,16 @@ func (h *Hub) padEvent(ev pad.Event) {
 func (h *Hub) setPad(now time.Time, s engine.PadStatus) {
 	s.NoView = h.card == nil && !h.pageShows && !s.HasScreen
 	h.padState = s
+	if h.blind() {
+		h.log.Warn("the pad can't approve anything, because nothing can show a request. Turn on the card or set require_view = false in agentdeck.toml")
+	}
 	h.carryOut(h.engine.Pad(now, s))
+}
+
+// blind reports whether requests are refused only because nobody could read
+// them.
+func (h *Hub) blind() bool {
+	return h.padState.Connected && h.padState.NoView && h.o.Config.Approvals.RequireView
 }
 
 // carryOut runs on the loop, so anything slow goes to its own goroutine.
@@ -300,6 +409,8 @@ func (h *Hub) carryOut(effects []engine.Effect) {
 			}
 		case engine.SendKeys:
 			h.sendKeys(e.Chord, e.Hold, string(e.Control))
+		case engine.ReleaseKeys:
+			h.pad.ReleaseKeys(string(e.Control))
 		case engine.Nope:
 			h.pad.Nope(e.Key)
 		case engine.Focus:
@@ -366,6 +477,7 @@ func (h *Hub) ask(peer engine.Peer, ev wire.Event, answer func(wire.Decision)) f
 		*mine = true
 		h.answers[ref] = answer
 		h.carryOut(h.engine.Event(now, peer, ev))
+		h.checkRoom(now, h.engine.HeldTag(ref))
 	})
 	return func() {
 		h.call(func(now time.Time) {
@@ -393,6 +505,8 @@ func (l *localHandler) Ask(ev wire.Event, answer func(wire.Decision)) func() {
 	return (*Hub)(l).ask(thisComputer, ev, answer)
 }
 
+func (l *localHandler) Stop() { (*Hub)(l).stop() }
+
 func (l *localHandler) Status() any { return (*Hub)(l).status() }
 
 // remoteHandler serves paired computers.
@@ -411,6 +525,8 @@ func (r *remoteHandler) PeerLost(name string) {
 		h.carryOut(h.engine.PeerLost(now, name))
 	})
 }
+
+func (r *remoteHandler) Alive() bool { return (*Hub)(r).responds() }
 
 func (h *Hub) serveNetwork(ctx context.Context) {
 	err := h.listen(ctx)
@@ -432,6 +548,7 @@ func (h *Hub) listen(ctx context.Context) error {
 		Store:    tailnet.NewStore(h.o.Home, local.WritePrivate),
 		Handler:  (*remoteHandler)(h),
 		Log:      h.log,
+		Problem:  func(what string) { h.call(func(time.Time) { h.network = what }) },
 	})
 }
 
@@ -447,6 +564,8 @@ type Status struct {
 	Held     int    `json:"held"`
 	Network  string `json:"network"`
 	Linked   bool   `json:"linked"` // satellite only
+	// Blind means the pad can't approve, because nothing shows a request.
+	Blind bool `json:"blind"`
 }
 
 func (h *Hub) status() Status {
@@ -463,7 +582,7 @@ func (h *Hub) status() Status {
 		for _, k := range h.view.Keys {
 			s.Keys += string(rune(k.State))
 		}
-		s.Card = h.card != nil
+		s.Card, s.Blind = h.card != nil, h.blind()
 		s.Selected, s.Waiting, s.Held = h.view.Selected, h.view.Waiting, len(h.answers)
 		s.Network = h.network
 		if s.Network == "" {

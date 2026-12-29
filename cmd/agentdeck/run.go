@@ -23,44 +23,67 @@ import (
 	"agentdeck/internal/pad"
 )
 
-const maxLog = 1 << 20
-
 func cmdRun(args []string) error {
 	f := flag.NewFlagSet("run", flag.ContinueOnError)
 	simulated := f.Bool("sim", false, "use a simulated pad that shows real sessions but cannot approve anything")
 	quiet := f.Bool("quiet", false, "write messages to the log file only")
+	folder := f.String("home", "", "the agentdeck folder, if AGENTDECK_HOME is not set (autostart uses this)")
 	if _, err := parse(f, args); err != nil {
 		return err
 	}
-	home, c, err := settings()
+	if *folder != "" {
+		// Sessions that the pad opens inherit it, so their hooks find the way.
+		if err := os.Setenv(local.HomeVariable, *folder); err != nil {
+			return err
+		}
+	}
+	home, err := local.Home()
+	if err != nil {
+		return err
+	}
+	if err := local.EnsurePrivate(home); err != nil {
+		return err
+	}
+	file, err := openLog(home)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var out io.Writer = file
+	if !*quiet {
+		console := newPatient(os.Stderr)
+		defer console.Close()
+		out = io.MultiWriter(file, console)
+	}
+	err = run(home, *simulated, newLog(out))
+	if err != nil {
+		// After a start at login nobody sees what main prints.
+		newLog(file).Error("agentdeck ended", "reason", err)
+	}
+	return err
+}
+
+func run(home string, simulated bool, log *slog.Logger) error {
+	c, err := config.Load(filepath.Join(home, config.FileName))
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	if err := local.EnsurePrivate(home); err != nil {
-		return err
+	// The lock in local.Serve is what counts. This only says so before a
+	// window opens or a page is shown.
+	if _, err := local.Status(ctx, home); err == nil {
+		return local.ErrAlreadyRunning
 	}
-	logFile, err := openLog(home)
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-	var out io.Writer = logFile
-	if !*quiet {
-		out = io.MultiWriter(os.Stderr, logFile)
-	}
-	log := newLog(out)
 
 	if c.Role == config.Satellite {
-		if *simulated {
+		if simulated {
 			return errors.New("a simulated pad needs role = \"hub\" in the settings")
 		}
 		log.Info("agentdeck is running and passes this computer's sessions to the pad")
 		return app.RunSatellite(ctx, home, c, log)
 	}
-	if *simulated {
+	if simulated {
 		return app.Simulate(ctx, home, c, log, showPage)
 	}
 
@@ -69,8 +92,8 @@ func cmdRun(args []string) error {
 		OpenTerminal: desktop.OpenTerminal,
 	}
 	if c.Card.Enabled {
-		o.NewCard = func(onShown func(string), onHidden func()) (app.Card, error) {
-			card, err := desktop.NewCard(string(c.Card.Corner), onShown, onHidden)
+		o.NewCard = func(events desktop.CardEvents) (app.Card, error) {
+			card, err := desktop.NewCard(string(c.Card.Corner), events)
 			if err != nil {
 				return nil, err // a nil *Card in the interface would look like a card
 			}
@@ -104,7 +127,9 @@ func cmdSim(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return app.Simulate(ctx, "", c, newLog(os.Stderr), showPage)
+	console := newPatient(os.Stderr)
+	defer console.Close()
+	return app.Simulate(ctx, "", c, newLog(console), showPage)
 }
 
 func showPage(url string) {
@@ -160,6 +185,9 @@ func printStatus(s app.Status) {
 			link = "connected"
 		}
 		fmt.Println("Pad's computer:", link)
+		if !s.Linked && s.Network != "" {
+			fmt.Println("               ", s.Network)
+		}
 		return
 	}
 	names := map[rune]string{
@@ -169,6 +197,10 @@ func printStatus(s app.Status) {
 	fmt.Println("Pad:            ", s.Pad)
 	if s.Pad == "connected" && !s.Locked {
 		fmt.Println("                 not locked, see LOCKED in the firmware's config.py")
+	}
+	if s.Blind {
+		fmt.Println("                 can't approve, because nothing can show a request.")
+		fmt.Println("                 Turn on the card or set require_view = false in agentdeck.toml")
 	}
 	for i, k := range s.Keys {
 		mark := ""
@@ -181,6 +213,24 @@ func printStatus(s app.Status) {
 	fmt.Println("Other computers:", s.Network)
 }
 
+func cmdStop(args []string) error {
+	f := flag.NewFlagSet("stop", flag.ContinueOnError)
+	if _, err := parse(f, args); err != nil {
+		return err
+	}
+	home, err := local.Home()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := local.Stop(ctx, home); err != nil {
+		return err
+	}
+	fmt.Println("agentdeck has stopped. Your agents ask on the screen until it runs again.")
+	return nil
+}
+
 func settings() (home string, c config.Config, err error) {
 	home, err = local.Home()
 	if err != nil {
@@ -188,26 +238,4 @@ func settings() (home string, c config.Config, err error) {
 	}
 	c, err = config.Load(filepath.Join(home, config.FileName))
 	return home, c, err
-}
-
-// openLog starts a new file once the old one is large, keeping one old copy.
-func openLog(home string) (*os.File, error) {
-	path := filepath.Join(home, "companion.log")
-	if info, err := os.Stat(path); err == nil && info.Size() > maxLog {
-		if err := os.Rename(path, path+".old"); err != nil {
-			return nil, fmt.Errorf("could not start a new log file: %w", err)
-		}
-	}
-	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-}
-
-func newLog(w io.Writer) *slog.Logger {
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
-		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.TimeKey && len(groups) == 0 {
-				a.Value = slog.StringValue(a.Value.Time().Format("2006-01-02 15:04:05"))
-			}
-			return a
-		},
-	}))
 }

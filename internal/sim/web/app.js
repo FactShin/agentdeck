@@ -302,6 +302,7 @@ events.addEventListener("setup", (event) => {
   const setup = JSON.parse(event.data);
   for (const [control, label] of Object.entries(setup.labels)) names.get(control).textContent = label;
   $("script").hidden = !setup.script;
+  if (!setup.script) $("notice").textContent = "It shows your real sessions.";
   reported = "";
   reportShown();
 });

@@ -306,6 +306,10 @@ func (v *VirtualPad) hear(line []byte, now time.Time) {
 			v.keys, v.tools, v.sel, v.tag = keys, o.M, o.Sel, o.R
 		}
 	case "key":
+		if o.E == "release" {
+			delete(v.held, o.C)
+			return
+		}
 		var codes []int
 		if json.Unmarshal(o.K, &codes) == nil {
 			v.typeKeys(chord(codes), o)

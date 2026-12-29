@@ -124,7 +124,7 @@ type keyMsg struct {
 	T       string `json:"t"`
 	N       string `json:"n"`
 	E       string `json:"e"`
-	Codes   []int  `json:"k"`
+	Codes   []int  `json:"k,omitempty"`
 	Control string `json:"c,omitempty"`
 }
 

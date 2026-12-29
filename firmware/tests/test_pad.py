@@ -303,6 +303,24 @@ class Keys(unittest.TestCase):
         desk.run(20)
         self.assertEqual(desk.world.held_codes(), [])
 
+    def test_the_computer_can_end_a_hold(self):
+        desk = Desk()
+        desk.welcome()
+        desk.world.press("c5")
+        desk.run(20)
+        desk.send("key", e="hold", k=[F13], c="c5")
+        desk.run(20)
+        for control in (None, ["c5"], "kl"):
+            desk.send("key", e="release", c=control)
+        desk.run(20)
+        self.assertEqual(desk.world.held_codes(), [F13])
+        desk.send("key", e="release", c="c5")
+        desk.run(20)
+        self.assertEqual(desk.world.held_codes(), [])
+        desk.world.release("c5")
+        desk.run(20)
+        self.assertEqual(desk.world.held_codes(), [])
+
     def test_a_hold_for_a_released_control_is_ignored(self):
         desk = Desk()
         desk.welcome()

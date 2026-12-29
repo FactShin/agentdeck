@@ -20,7 +20,9 @@ type SatelliteOptions struct {
 	// ForgetAfter leaves out sessions that have been quiet for this long when
 	// a new link starts. It is forget_after from the settings.
 	ForgetAfter time.Duration
-	Log         *slog.Logger // nil logs nothing
+	// Alive reports whether an agent's process still runs. Nil means always.
+	Alive func(pid int) bool
+	Log   *slog.Logger // nil logs nothing
 
 	// RemoteOK is for tests only, see HubOptions.
 	RemoteOK func(netip.Addr) bool
@@ -37,6 +39,7 @@ type Satellite struct {
 	sessions sessions
 	link     *link // nil while there is no hub
 	open     map[string]*heldRequest
+	problem  string
 }
 
 // heldRequest is a request the hub has not answered yet.
@@ -65,6 +68,19 @@ func (s *Satellite) Connected() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.link != nil
+}
+
+// Problem says why the hub is not there, or is empty.
+func (s *Satellite) Problem() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.problem
+}
+
+func (s *Satellite) setProblem(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.problem = text
 }
 
 // Event passes on something that needs no answer. It never waits. Without a
@@ -126,6 +142,14 @@ func (s *Satellite) gone(r *heldRequest) {
 // Run keeps this computer connected to the hub until ctx is done.
 func (s *Satellite) Run(ctx context.Context) {
 	report := reporter{log: s.o.Log}
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	watch.Go(func() {
+		for ctx.Err() == nil {
+			s.endDead()
+			sleep(ctx, s.t.alive)
+		}
+	})
 	wait := s.t.retryMin
 	for ctx.Err() == nil {
 		served, err := s.connect(ctx)
@@ -137,6 +161,7 @@ func (s *Satellite) Run(ctx context.Context) {
 			return
 		}
 		report.problem("No connection to the hub. Requests are answered on this computer", err)
+		s.setProblem(err.Error())
 		sleep(ctx, spread(wait))
 		wait = min(2*wait, s.t.retryMax)
 	}
@@ -175,7 +200,30 @@ func (s *Satellite) connect(ctx context.Context) (served bool, err error) {
 			return true, errLinkLost
 		}
 		if f.T == frameReply && f.Reply != nil {
+			if f.unknown {
+				f.Reply.Decision = wire.NoDecision
+			}
 			s.reply(f.Reply)
+		}
+	}
+}
+
+// endDead reports sessions whose process is gone without a word, for example
+// because it was killed. The hub can't see that.
+func (s *Satellite) endDead() {
+	if s.o.Alive == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ev := range s.sessions.withProcess() {
+		if s.o.Alive(ev.PID) {
+			continue
+		}
+		end := wire.Event{V: wire.Version, Tool: ev.Tool, Session: ev.Session, Kind: wire.KindEnd, At: time.Now().UTC()}
+		s.sessions.record(end, time.Now())
+		if s.link != nil {
+			s.link.push(frame{T: frameEvent, Event: &end})
 		}
 	}
 }
@@ -185,7 +233,7 @@ func (s *Satellite) connect(ctx context.Context) (served bool, err error) {
 func (s *Satellite) attach(l *link) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.link = l
+	s.link, s.problem = l, ""
 	for _, ev := range s.sessions.replay(time.Now(), s.o.ForgetAfter) {
 		l.push(frame{T: frameEvent, Event: &ev})
 	}

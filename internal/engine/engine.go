@@ -13,6 +13,10 @@ const (
 	takeoverWithin = 5 * time.Second  // how long an ended session's key waits for its successor
 	tagAttempts    = 100
 
+	// maxPerComputer limits the sessions of another computer, so that it can't
+	// fill the memory of this one.
+	maxPerComputer = 64
+
 	// tickLate is a pause between two ticks that means the program was held
 	// up. The release of a control may still be on its way then, so nobody
 	// knows how long the control was down.
@@ -33,6 +37,7 @@ type Engine struct {
 	onShow   onShow
 
 	presses  map[Control]*press // waiting for a release or for the hold time
+	typing   map[Control]action // keys the pad holds down until a release
 	lastTap  agentTap
 	usedTags map[string]bool
 
@@ -53,6 +58,7 @@ func New(o Options) (*Engine, error) {
 		opts:     o,
 		gestures: gestures,
 		presses:  map[Control]*press{},
+		typing:   map[Control]action{},
 		usedTags: map[string]bool{},
 	}, nil
 }
@@ -72,6 +78,7 @@ func (e *Engine) Pad(now time.Time, status PadStatus) []Effect {
 	}
 	e.pad = status
 	clear(e.presses)
+	clear(e.typing)
 	e.lastTap = agentTap{}
 
 	var out []Effect
@@ -99,6 +106,7 @@ func (e *Engine) Tick(now time.Time) []Effect {
 	out = append(out, e.dropDead(now)...)
 	e.dropQuiet(now)
 	out = append(out, e.holds(now, late)...)
+	out = append(out, e.letGo()...)
 	e.settle(now)
 	return out
 }
@@ -129,15 +137,65 @@ func (e *Engine) View(time.Time) View {
 	}
 	if s := e.selected; s != nil {
 		v.Selected = s.key
-		v.Showing = &Showing{Session: s.info(), State: s.state()}
-		if r := e.current(); r != nil {
-			v.Showing.Tag = r.tag
-			v.Showing.Request = r.body
-			v.Showing.Deadline = r.deadline
-			v.Showing.Queued = len(s.held) - 1
-		}
+		v.Showing = s.showing(e.current())
 	}
 	return v
+}
+
+func (s *session) showing(r *request) *Showing {
+	out := &Showing{Session: s.info(), State: s.state()}
+	if r != nil {
+		out.Tag, out.Request, out.Deadline = r.tag, r.body, r.deadline
+		out.Queued = len(s.held) - 1
+	}
+	return out
+}
+
+// Held describes the open request with this tag, or returns nil. It does not
+// have to be the one on show.
+func (e *Engine) Held(tag string) *Showing {
+	for _, s := range e.sessions {
+		for _, r := range s.held {
+			if r.tag == tag {
+				return s.showing(r)
+			}
+		}
+	}
+	return nil
+}
+
+// HeldTag returns the tag of an open request, or "".
+func (e *Engine) HeldTag(ref RequestRef) string {
+	if _, r := e.request(ref); r != nil {
+		return r.tag
+	}
+	return ""
+}
+
+// CannotShow releases a request that no view can show in full, so that the
+// agent asks at once instead of after the whole wait.
+func (e *Engine) CannotShow(now time.Time, tag string) []Effect {
+	if !e.opts.RequireView {
+		return nil
+	}
+	var out []Effect
+	for _, s := range e.sessions {
+		out = append(out, s.toScreen(func(r *request) bool { return r.tag == tag })...)
+	}
+	e.settle(now)
+	return out
+}
+
+// Forget removes every session of a computer that is no longer paired.
+func (e *Engine) Forget(now time.Time, machine string) []Effect {
+	var out []Effect
+	for _, s := range slices.Clone(e.sessions) {
+		if s.ref.Machine == machine {
+			out = append(out, e.remove(s)...)
+		}
+	}
+	e.settle(now)
+	return out
 }
 
 // settle brings keys and the showing request in line after any change.

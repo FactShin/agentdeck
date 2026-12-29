@@ -7,25 +7,78 @@ import (
 	"unicode"
 )
 
-// visibleText writes out every character that would otherwise be invisible or
-// change how the text around it reads, so that a command cannot look like a
-// different one. With lines set, line breaks stay line breaks.
-func visibleText(s string, lines bool) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
+// maxMarks is how many accents a letter can carry. Languages need up to two or
+// three. More of them only make a blot.
+const maxMarks = 3
+
+// visibleText writes out every character that would otherwise be invisible,
+// change how the text around it reads, or pass for another one, so that a
+// command cannot look like a different one. With lines set, line breaks stay
+// line breaks.
+//
+// A word in another alphabet stays as it is, even though some of its letters
+// look like Latin ones, as long as the word as a whole does not.
+func visibleText(s string, lines bool, unclear func(rune) bool) string {
+	runes := []rune(strings.ReplaceAll(s, "\r\n", "\n"))
 	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r == '\n' && lines, r == ' ':
-			b.WriteRune(r)
-		case r == '\t':
-			b.WriteString("    ")
-		case isHidden(r):
-			fmt.Fprintf(&b, "<U+%04X>", r)
-		default:
-			b.WriteRune(r)
+	code := func(r rune) { fmt.Fprintf(&b, "<U+%04X>", r) }
+	for i := 0; i < len(runes); {
+		end := i
+		for end < len(runes) && isWordPart(runes[end]) {
+			end++
+		}
+		if end == i {
+			switch r := runes[i]; {
+			case r == '\n' && lines, r >= ' ' && r <= '~':
+				b.WriteRune(r)
+			case r == '\t':
+				b.WriteString("    ")
+			case isHidden(r) || unclear(r):
+				code(r)
+			default:
+				b.WriteRune(r)
+			}
+			i++
+			continue
+		}
+		word := runes[i:end]
+		i = end
+		foreign := isForeign(word, unclear)
+		marks := 0
+		for _, r := range word {
+			if marks++; !unicode.Is(unicode.M, r) {
+				marks = 0
+			}
+			switch {
+			case r <= '~':
+				b.WriteRune(r)
+			case isHidden(r), marks > maxMarks, !foreign && unclear(r):
+				code(r)
+			default:
+				b.WriteRune(r)
+			}
 		}
 	}
 	return b.String()
+}
+
+func isWordPart(r rune) bool {
+	return unicode.IsLetter(r) || unicode.Is(unicode.M, r) || unicode.IsDigit(r)
+}
+
+// isForeign reports whether nobody could take the word for a Latin one: it has
+// no plain Latin letter, and at least one that looks like none.
+func isForeign(word []rune, unclear func(rune) bool) bool {
+	clear := false
+	for _, r := range word {
+		switch {
+		case r <= '~' && unicode.IsLetter(r):
+			return false
+		case r > '~' && unicode.IsLetter(r) && !isHidden(r) && !unclear(r):
+			clear = true
+		}
+	}
+	return clear
 }
 
 func isHidden(r rune) bool {

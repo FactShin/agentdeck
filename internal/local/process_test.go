@@ -18,7 +18,7 @@ import (
 const roleVariable = "AGENTDECK_TEST_ROLE"
 
 func TestMain(m *testing.M) {
-	home := os.Getenv(homeVariable)
+	home := os.Getenv(HomeVariable)
 	switch os.Getenv(roleVariable) {
 	case "":
 		os.Exit(m.Run())
@@ -47,7 +47,7 @@ func startSelf(t *testing.T, role, home string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), roleVariable+"="+role, homeVariable+"="+home)
+	cmd.Env = append(os.Environ(), roleVariable+"="+role, HomeVariable+"="+home)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

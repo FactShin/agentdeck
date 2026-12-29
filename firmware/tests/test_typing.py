@@ -77,6 +77,44 @@ class PlainMode(unittest.TestCase):
                 Desk(PLAIN=plain)
 
 
+class Interrupted(unittest.TestCase):
+    """A reload or Ctrl-C can land anywhere, also between two reports."""
+
+    def interrupt_after(self, desk, reports, act):
+        world, device = desk.world, desk.world_keyboard()
+        send, left = device.send_report, [reports]
+
+        def send_report(report):
+            if left[0] == 0:
+                left[0] = -1
+                raise KeyboardInterrupt
+            left[0] -= 1
+            send(report)
+
+        device.send_report = send_report
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                act()
+        finally:
+            device.send_report = send
+        desk.pad.close()
+        self.assertEqual(world.held_codes(), [])
+
+    def test_in_the_middle_of_a_tap(self):
+        desk = Desk()
+        desk.run(10)
+        self.interrupt_after(desk, 1, lambda: desk.tap("c6"))
+        self.assertEqual(desk.world.typed(), [[ENTER]])
+
+    def test_while_letting_go(self):
+        desk = Desk()
+        desk.world.press("c5")
+        desk.run(50)
+        self.assertEqual(desk.world.held_codes(), [F13])
+        desk.world.release("c5")
+        self.interrupt_after(desk, 0, lambda: desk.run(50))
+
+
 class SleepingComputer(unittest.TestCase):
     def test_nothing_is_typed_and_nothing_hangs(self):
         world = stubs.World()

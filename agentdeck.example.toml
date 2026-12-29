@@ -1,6 +1,7 @@
-# agentdeck settings. Copy this file to ~/.agentdeck/agentdeck.toml and change
-# what you like. Every line here shows the default, so you can delete the ones
-# you don't need. Restart agentdeck after a change.
+# agentdeck settings. "agentdeck install" makes the folder .agentdeck in your home
+# folder. Copy this file there as agentdeck.toml and change what you like. Every
+# line here shows the default, so you can delete the ones you don't need. After a
+# change, run "agentdeck stop" and start agentdeck again.
 
 # "hub" on the computer the pad is plugged into, "satellite" on the others.
 role = "hub"
@@ -11,8 +12,8 @@ forget_after = "3h"
 
 [approvals]
 # How long the agent waits for the pad before it shows its own prompt.
-codex_wait = "30s"
-claude_wait = "9m"
+codex_wait = "30s"  # at most 1m40s
+claude_wait = "9m"  # at most 9m30s
 claude_subagent_wait = "30s"
 # Only approve what the pop-up card or the pad's screen is showing.
 require_view = true
@@ -21,6 +22,8 @@ guard_keys = true
 
 [card]
 # The small window that shows what you are about to approve. Windows only.
+# Without it, and without a screen on the pad, nothing can be approved while
+# require_view is on.
 enabled = true
 # top-left, top-right, bottom-left or bottom-right
 corner = "bottom-right"

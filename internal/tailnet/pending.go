@@ -17,12 +17,15 @@ const (
 	// PairingTTL is how long a pairing code is valid.
 	PairingTTL = 10 * time.Minute
 
-	maxFailures = 5 // wrong tries on one code, from all computers together
-	secretSize  = 16
+	// secretSize is large enough that nobody can guess it. So wrong tries are
+	// not counted: a limit would only let any computer on the tailnet use up
+	// the code of somebody else.
+	secretSize = 16
 )
 
 var (
 	errBadCode   = errors.New("wrong, expired or used pairing code")
+	errNoCode    = fmt.Errorf("%w: none is waiting", errBadCode)
 	errNameTaken = errors.New("another computer already has that name, unpair it first")
 )
 
@@ -35,7 +38,6 @@ type pending struct {
 	Name       string    `json:"name,omitempty"`
 	MayApprove bool      `json:"may_approve"`
 	Expires    time.Time `json:"expires"`
-	Failures   int       `json:"failures"`
 }
 
 // offer makes p the pending code. It replaces an older one.
@@ -68,10 +70,7 @@ func (s *Store) redeem(proof, binding []byte, fingerprint string) (Peer, error) 
 			return errors.Join(errBadCode, s.dropPending())
 		}
 		if !p.proven(proof, binding) {
-			if p.Failures++; p.Failures >= maxFailures {
-				return errors.Join(errBadCode, s.dropPending())
-			}
-			return errors.Join(errBadCode, s.writePending(p))
+			return errBadCode
 		}
 		// The code has to be gone before anything is paired with it.
 		if err := s.dropPending(); err != nil {
@@ -112,7 +111,7 @@ func (s *Store) addPeer(p pending, fingerprint string) (Peer, error) {
 func (s *Store) readPending() (pending, error) {
 	data, err := os.ReadFile(filepath.Join(s.home, pairingFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return pending{}, errBadCode
+		return pending{}, errNoCode
 	}
 	if err != nil {
 		return pending{}, fmt.Errorf("reading %s: %w", pairingFile, err)

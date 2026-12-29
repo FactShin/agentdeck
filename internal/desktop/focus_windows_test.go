@@ -35,6 +35,8 @@ func onHiddenDesktop(t *testing.T, f func()) {
 
 const styleVisible = 0x10000000 // WS_VISIBLE
 
+var procUnregisterClass = user32.NewProc("UnregisterClassW")
+
 func openWindow(t *testing.T, class string, exStyle, style, owner uintptr) windows.HWND {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(class)
@@ -124,6 +126,7 @@ func TestPseudoConsoleLeadsToTerminal(t *testing.T) {
 	if r, _, err := procRegisterClassEx.Call(uintptr(unsafe.Pointer(&class))); r == 0 {
 		t.Fatal(callErr(procRegisterClassEx, err))
 	}
+	defer procUnregisterClass.Call(uintptr(unsafe.Pointer(class.className)), 0)
 	onHiddenDesktop(t, func() {
 		first := openWindow(t, "Static", 0, stylePopup|styleVisible, 0)
 		second := openWindow(t, "Static", 0, stylePopup|styleVisible, 0)

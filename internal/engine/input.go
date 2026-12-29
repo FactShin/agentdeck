@@ -62,6 +62,7 @@ func (e *Engine) down(now time.Time, in Input) []Effect {
 		if e.guards(g.whileHeld) {
 			return nope(in.Control)
 		}
+		e.typing[in.Control] = g.whileHeld
 		return []Effect{SendKeys{Chord: g.whileHeld.chord, Hold: true, Control: in.Control}}
 	case !g.hold.empty():
 		e.presses[in.Control] = p
@@ -70,7 +71,21 @@ func (e *Engine) down(now time.Time, in Input) []Effect {
 	return e.tap(now, in.Control, p)
 }
 
+// letGo releases keys that are still held down when a prompt appears that they
+// could answer.
+func (e *Engine) letGo() []Effect {
+	var out []Effect
+	for _, c := range controls {
+		if a, held := e.typing[c]; held && e.guards(a) {
+			delete(e.typing, c)
+			out = append(out, ReleaseKeys{Control: c})
+		}
+	}
+	return out
+}
+
 func (e *Engine) up(now time.Time, in Input) []Effect {
+	delete(e.typing, in.Control)
 	p := e.presses[in.Control]
 	if p == nil {
 		return nil

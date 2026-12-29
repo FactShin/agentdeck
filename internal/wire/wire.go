@@ -15,6 +15,10 @@ const Version = 1
 // MaxLine is the longest JSON line either side accepts, newline included.
 const MaxLine = 64 << 10
 
+// maxPath is the longest folder. Linux allows 4096 bytes and Windows 32767
+// characters, but nobody works in a folder that deep.
+const maxPath = 4096
+
 // Tool names the agent a session belongs to.
 type Tool string
 
@@ -109,6 +113,8 @@ func (e *Event) Validate() error {
 		return errors.New("bad session id")
 	case len(e.Agent) > 128 || len(e.Fingerprint) > 128:
 		return errors.New("field too long")
+	case len(e.Cwd) > maxPath:
+		return errors.New("folder too long")
 	case !kinds[e.Kind]:
 		return errors.New("unknown kind")
 	case (e.Kind == KindAsk) != (e.Request != nil):

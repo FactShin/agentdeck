@@ -112,7 +112,7 @@ func verifyPrivate(dir string) error {
 		return err
 	}
 	if !acl.isPrivateRoot(who) {
-		return fmt.Errorf("%s could not be limited to your account. Set %s to a folder on an NTFS drive", dir, homeVariable)
+		return fmt.Errorf("%s could not be limited to your account. Set %s to a folder on an NTFS drive", dir, HomeVariable)
 	}
 	return refuseOthers(dir, who)
 }

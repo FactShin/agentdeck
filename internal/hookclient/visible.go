@@ -59,7 +59,12 @@ func canBeSeen(r rune) bool {
 
 // emptyStretch finds white space that could push the rest of a request out of
 // sight: more than two empty lines, or a gap wider than the card.
-var emptyStretch = regexp.MustCompile(`[ \t]{80}|\n(?:[\s\v]*\n){3}`)
+var emptyStretch = regexp.MustCompile(` {80}|\n(?:[\s\v]*\n){3}`)
+
+// hasGap counts a tab as the four spaces that the card draws for it.
+func hasGap(s string) bool {
+	return emptyStretch.MatchString(strings.ReplaceAll(s, "\t", "    "))
+}
 
 // shorten cuts s to at most limit characters.
 func shorten(s string, limit int) string {

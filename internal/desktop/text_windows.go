@@ -4,6 +4,8 @@ import (
 	"math"
 	"unicode/utf16"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // shapedText is a line of text made ready by Uniscribe. Unlike plain GDI it
@@ -52,8 +54,12 @@ func (t shapedText) width() int {
 	return int((*(**size)(unsafe.Pointer(&r))).cx)
 }
 
-func (t shapedText) draw(x, y int) bool {
-	r, _, _ := procScriptStringOut.Call(t.analysis, uintptr(x), uintptr(y), 0, 0, 0, 0, 0)
+// draw keeps to its own line of the given height, because stacked accents can
+// reach far above and below it.
+func (t shapedText) draw(x, y, height int) bool {
+	const clipped = 4 // ETO_CLIPPED
+	line := windows.Rect{Top: int32(y), Right: math.MaxInt16, Bottom: int32(y + height)}
+	r, _, _ := procScriptStringOut.Call(t.analysis, uintptr(x), uintptr(y), clipped, uintptr(unsafe.Pointer(&line)), 0, 0, 0)
 	return int32(r) >= 0
 }
 

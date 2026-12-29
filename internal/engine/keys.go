@@ -33,6 +33,16 @@ func (e *Engine) find(ref SessionRef) *session {
 	return nil
 }
 
+func (e *Engine) sessionsFrom(machine string) int {
+	n := 0
+	for _, s := range e.sessions {
+		if s.ref.Machine == machine {
+			n++
+		}
+	}
+	return n
+}
+
 // add creates a session and gives it the key of the session it follows, or
 // the lowest free one.
 func (e *Engine) add(now time.Time, ref SessionRef, pid int) *session {

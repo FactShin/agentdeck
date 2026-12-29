@@ -62,6 +62,7 @@ var (
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procCreateFont             = gdi32.NewProc("CreateFontW")
+	procCreateDIBSection       = gdi32.NewProc("CreateDIBSection")
 	procCreateSolidBrush       = gdi32.NewProc("CreateSolidBrush")
 	procDeleteDC               = gdi32.NewProc("DeleteDC")
 	procDeleteObject           = gdi32.NewProc("DeleteObject")
@@ -228,4 +229,16 @@ func cloaked(hwnd windows.HWND) uint32 {
 		return 0
 	}
 	return reason
+}
+
+// bitmapHeader is BITMAPINFOHEADER. A negative height puts the first row on top.
+type bitmapHeader struct {
+	size            uint32
+	width, height   int32
+	planes, bits    uint16
+	compression     uint32
+	imageSize       uint32
+	perMeterX       int32
+	perMeterY       int32
+	used, important uint32
 }

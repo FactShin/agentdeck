@@ -31,6 +31,10 @@ type Handler interface {
 	// PeerLost reports that a computer's connection ended. The gone functions
 	// of its open requests were called before.
 	PeerLost(name string)
+	// Alive reports whether requests are still being handled. It is asked with
+	// every ping and may take up to 2 seconds. If it says no, the connection
+	// ends, so that agents on the other computer do not wait for nothing.
+	Alive() bool
 }
 
 // HubOptions configure ServeHub.
@@ -40,6 +44,10 @@ type HubOptions struct {
 	Store    *Store
 	Handler  Handler
 	Log      *slog.Logger // nil logs nothing
+
+	// Problem is told why other computers cannot connect, and "" once they can.
+	// It may be nil.
+	Problem func(string)
 
 	Addr func(context.Context) (netip.Addr, error) // nil means LocalAddr
 
@@ -84,6 +92,9 @@ func ServeHub(ctx context.Context, o HubOptions) error {
 		o.RemoteOK = IsTailnet
 	}
 	o.Log = orDiscard(o.Log)
+	if o.Problem == nil {
+		o.Problem = func(string) {}
+	}
 	h := &hub{o: o, t: o.timing.orDefault(), links: map[string]*hubLink{}, callers: map[netip.Addr]int{}}
 	report := reporter{log: o.Log}
 	for ctx.Err() == nil {
@@ -91,9 +102,11 @@ func ServeHub(ctx context.Context, o HubOptions) error {
 		if err != nil {
 			if ctx.Err() == nil {
 				report.problem("Other computers cannot connect yet", err)
+				o.Problem(err.Error())
 			}
 		} else {
 			report.solved()
+			o.Problem("")
 			o.Log.Info("Ready for other computers")
 			h.serve(ctx, ln, addr)
 		}
@@ -132,6 +145,7 @@ func (h *hub) serve(ctx context.Context, ln net.Listener, addr netip.Addr) {
 		for ctx.Err() == nil {
 			if h.o.LocalOK(addr) != nil {
 				h.o.Log.Warn("Tailscale disconnected or changed this computer's address. Other computers cannot connect until it is back")
+				h.o.Problem("Tailscale is not connected")
 				cancel()
 				return
 			}
@@ -181,8 +195,11 @@ func (h *hub) meet(ctx context.Context, raw net.Conn, caller netip.Addr) {
 	defer raw.Close()
 	defer context.AfterFunc(ctx, func() { raw.Close() })()
 
+	// The place in the queue is kept until the caller is known. Pairing takes a
+	// lock that every paired computer needs too.
+	known := sync.OnceFunc(func() { h.known(caller) })
+	defer known()
 	l, f, err := h.firstFrame(ctx, raw)
-	h.known(caller)
 	if err != nil {
 		return
 	}
@@ -204,6 +221,7 @@ func (h *hub) meet(ctx context.Context, raw net.Conn, caller netip.Addr) {
 			l.refuse(refusedNotPaired)
 			return
 		}
+		known()
 		h.run(l, peer.Name)
 	}
 }
@@ -227,6 +245,10 @@ func (h *hub) pair(l *link, proof []byte) {
 		return
 	}
 	peer, err := h.o.Store.redeem(proof, binding, fingerprint)
+	if errors.Is(err, errNoCode) { // anyone could fill the log with these
+		l.refuse(refusedCode)
+		return
+	}
 	if err != nil {
 		h.o.Log.Warn("Refused to pair a computer", "reason", err)
 		l.refuse(refusedCode)

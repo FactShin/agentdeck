@@ -96,6 +96,8 @@ func TestLongEmptyStretchesAreNotAnswerable(t *testing.T) {
 		{"Windows line breaks", "ls\r\n\r\n\r\n\r\nrm -rf ~", false},
 		{"many spaces", "ls" + strings.Repeat(" ", 200) + "; rm -rf ~", false},
 		{"many tabs", "ls" + strings.Repeat("\t", 100) + "; rm -rf ~", false},
+		{"tabs as wide as the card draws them", "ls" + strings.Repeat("\t", 20) + "; rm -rf ~", false},
+		{"fewer tabs", "ls" + strings.Repeat("\t", 19) + "; rm -rf ~", true},
 		{"spaces and tabs", "ls" + strings.Repeat(" \t", 50) + "; rm -rf ~", false},
 		{"two empty lines", "python - <<'EOF'\nimport os\n\n\ndef f():\n    pass\nEOF", true},
 		{"indented code", "cat <<'EOF'\n" + strings.Repeat(" ", 40) + "x\nEOF", true},

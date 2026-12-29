@@ -108,6 +108,11 @@ func TestRunCLI(t *testing.T) {
 	}
 	want := v4(100, 64, 0, 9)
 	t.Setenv(fakeCLI, want.String())
+	// Windows checks a new program for viruses before its first start, which can
+	// take longer than runCLI waits.
+	if err := exec.Command(me, "ip").Run(); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := askTailscale(t.Context(), []string{me + "-missing", me}, runCLI); err != nil || got != want {
 		t.Errorf("got %v, %v", got, err)
 	}

@@ -1,11 +1,14 @@
 package tailnet
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentdeck/internal/wire"
 )
@@ -45,7 +48,7 @@ func TestSatelliteFollowsTheHubFile(t *testing.T) {
 	s, _ := startSatellite(t, id, func() (HubInfo, error) { return LoadHub(home) })
 	s.Event(event("a", wire.KindWorking))
 	for _, h := range []*testHub{first, second} {
-		info, err := join(t.Context(), h.code(t, "laptop", true), id, anyAddr, fast)
+		info, err := join(t.Context(), h.code(t, "laptop", true), id, anyAddr, patient())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,4 +104,40 @@ func TestStoppingAnswersHeldRequests(t *testing.T) {
 	if s.Connected() {
 		t.Fatal("still connected")
 	}
+}
+
+// A process that was killed sends no event, and the hub can't see it.
+func TestKilledAgentEnds(t *testing.T) {
+	noLeaks(t)
+	h := startHub(t)
+	var killed atomic.Bool
+	s, err := NewSatellite(SatelliteOptions{
+		Identity: h.paired(t, "laptop", true), Hub: h.info, ForgetAfter: time.Hour, RemoteOK: anyAddr, timing: fast,
+		Alive: func(pid int) bool { return pid != 7 || !killed.Load() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Problem(); got != "" {
+		t.Errorf("a problem before the first try: %q", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	connected(t, s)
+	for i, pid := range []int{7, 8, 0} {
+		ev := event(string(rune('a'+i)), wire.KindWorking)
+		ev.PID = pid
+		s.Event(ev)
+		h.next(t, "event")
+	}
+	h.quiet(t)
+	killed.Store(true)
+	if c := h.next(t, "event"); c.ev.Kind != wire.KindEnd || c.ev.Session != "00000000-a" {
+		t.Errorf("got %+v", c.ev)
+	}
+	h.quiet(t)
+	h.stop()
+	eventually(t, "the satellite says why", func() bool { return s.Problem() != "" })
 }

@@ -63,11 +63,13 @@ func startDeskPad(t *testing.T) *deskPad {
 	}
 	r, w := io.Pipe()
 	d := &deskPad{in: in, toHub: r, lights: make(chan deskState, 1)}
-	copied := make(chan struct{})
+	copied, ready := make(chan struct{}), make(chan struct{})
+	begin := sync.OnceFunc(func() { close(ready) })
 	go func() {
 		defer close(copied)
 		lines := bufio.NewScanner(out)
 		for lines.Scan() {
+			begin()
 			if text, ok := strings.CutPrefix(lines.Text(), "!lights "); ok {
 				var s deskState
 				if json.Unmarshal([]byte(text), &s) == nil {
@@ -85,6 +87,15 @@ func startDeskPad(t *testing.T) *deskPad {
 		<-copied
 		cmd.Wait()
 	})
+	// The companion gives up on a port that stays silent, and Python can take
+	// a while to start.
+	select {
+	case <-ready:
+	case <-copied:
+		t.Fatal("the firmware stopped at once")
+	case <-time.After(soon):
+		t.Fatal("the firmware did not start")
+	}
 	return d
 }
 
@@ -185,4 +196,17 @@ func TestRealFirmwareTypesAndLetsGo(t *testing.T) {
 		typed := d.state(t).Typed
 		return len(typed) > 0 && len(typed[len(typed)-1]) == 1 && typed[len(typed)-1][0] == 0x4e
 	})
+}
+
+func TestRealFirmwareLetsGoForAPrompt(t *testing.T) {
+	d := startDeskPad(t)
+	r := startHub(t, d.find, true, func(o *HubOptions, _ *fakeCard) {
+		o.Config.Controls["c5"] = engine.Gesture{WhileHeld: "key:Space"}
+	})
+	r.until("the firmware is connected", func() bool { return r.hub.pad.Status().Connected })
+	d.do("down c5")
+	r.until("Space is held", func() bool { return len(d.state(t).Held) == 1 })
+	r.ask("claude", shopID, "npm test")
+	r.until("Space is let go", func() bool { return len(d.state(t).Held) == 0 })
+	d.do("up c5")
 }

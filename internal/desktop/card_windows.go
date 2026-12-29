@@ -16,14 +16,14 @@ import (
 //
 // Its methods can be called from any goroutine and do not wait for drawing.
 type Card struct {
-	corner   string
-	onShown  func(tag string)
-	onHidden func()
-	calls    *callQueue
-	done     chan struct{} // closed when the window is gone
+	corner string
+	events CardEvents
+	calls  *callQueue
+	done   chan struct{} // closed when the window is gone
 
 	mu     sync.Mutex
 	next   CardContent
+	checks []CardContent
 	posted bool         // an update message is on its way
 	hwnd   windows.HWND // 0 once the window is gone
 
@@ -35,14 +35,10 @@ type Card struct {
 // NewCard makes the card, hidden at first. corner is top-left, top-right,
 // bottom-left or bottom-right.
 //
-// onShown is called once the whole request with that tag is painted and can be
-// seen. onHidden is called when that is no longer so: the card was hidden,
-// changed or closed, its time ran out, another window covers it, the session
-// was locked or the display went off. If the card can be seen again, onShown
-// is called again. Both run one at a time on a goroutine of their own, and
-// the last onHidden can arrive just after Close returned.
-func NewCard(corner string, onShown func(tag string), onHidden func()) (*Card, error) {
-	c := &Card{corner: corner, onShown: onShown, onHidden: onHidden, onScreen: visibleToUser}
+// The events run one at a time on a goroutine of their own, and the last
+// Hidden can arrive just after Close returned.
+func NewCard(corner string, events CardEvents) (*Card, error) {
+	c := &Card{corner: corner, events: events, onScreen: visibleToUser}
 	if err := c.start(); err != nil {
 		return nil, err
 	}
@@ -97,6 +93,25 @@ func (c *Card) Set(content CardContent) {
 	}
 }
 
+// Check finds out whether a request that is not on show yet would fit. If not,
+// TooLong is called.
+func (c *Card) Check(content CardContent) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.hwnd != 0 {
+		c.checks = append(c.checks, content)
+		post(c.hwnd, msgCheck)
+	}
+}
+
+func (c *Card) takeChecks() []CardContent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	list := c.checks
+	c.checks = nil
+	return list
+}
+
 // Close removes the window and waits until it is gone.
 func (c *Card) Close() {
 	c.mu.Lock()
@@ -123,6 +138,7 @@ const (
 	msgUpdate = wmApp + 1 // the content changed
 	msgLayout = wmApp + 2 // the screen, scale or colors changed
 	msgClose  = wmApp + 3
+	msgCheck  = wmApp + 4 // see whether something fits
 
 	timerID = 1
 )
@@ -139,7 +155,7 @@ type cardWindow struct {
 	drawn         footer
 	painted       bool
 	layoutPending bool
-	announced     bool // onShown was called and onHidden was not yet
+	announced     bool // Shown was called and Hidden was not yet
 
 	locked     bool
 	displayOff bool
@@ -219,6 +235,8 @@ func (w *cardWindow) handle(id uint32, wParam, lParam uintptr) (result uintptr, 
 	case msgLayout:
 		w.layoutPending = false
 		w.show()
+	case msgCheck:
+		w.checkRoom()
 	case msgClose:
 		procDestroyWindow.Call(uintptr(w.hwnd))
 	case wmPaint:
@@ -244,6 +262,23 @@ func (w *cardWindow) handle(id uint32, wParam, lParam uintptr) (result uintptr, 
 		return 0, false
 	}
 	return 0, true
+}
+
+func (w *cardWindow) checkRoom() {
+	list := w.card.takeChecks()
+	if len(list) == 0 {
+		return
+	}
+	w.screen.refresh(w.hwnd)
+	for _, content := range list {
+		if !w.fit(content).complete {
+			w.tooLong(content.Tag)
+		}
+	}
+}
+
+func (w *cardWindow) tooLong(tag string) {
+	w.card.calls.add(func() { w.card.events.TooLong(tag) })
 }
 
 func (w *cardWindow) update() {
@@ -279,6 +314,9 @@ func (w *cardWindow) show() {
 	w.page = w.fit(w.content)
 	if !w.page.complete {
 		w.setAnnounced(false)
+		if w.content.Tag != "" {
+			w.tooLong(w.content.Tag)
+		}
 	}
 	at := place(w.card.corner, w.work, w.page.width, w.page.height, w.px(cardMargin))
 	procShowWindow.Call(uintptr(w.hwnd), windows.SW_SHOWNOACTIVATE)
@@ -335,11 +373,11 @@ func (w *cardWindow) setAnnounced(seen bool) {
 	}
 	w.announced = seen
 	if !seen {
-		w.card.calls.add(w.card.onHidden)
+		w.card.calls.add(w.card.events.Hidden)
 		return
 	}
 	tag := w.content.Tag
-	w.card.calls.add(func() { w.card.onShown(tag) })
+	w.card.calls.add(func() { w.card.events.Shown(tag) })
 }
 
 func (w *cardWindow) destroyed() {

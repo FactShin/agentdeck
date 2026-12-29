@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,15 @@ var fast = timing{
 	retryMin: 10 * time.Millisecond,
 	retryMax: 40 * time.Millisecond,
 	listen:   20 * time.Millisecond,
+	alive:    20 * time.Millisecond,
+}
+
+// patient is for pairing. The hub answers once the new computer is safely on
+// disk, and a busy disk is slow.
+func patient() timing {
+	t := fast
+	t.connect, t.silence = patience, patience
+	return t
 }
 
 func anyAddr(netip.Addr) bool { return true }
@@ -104,7 +114,12 @@ type call struct {
 	answer func(wire.Decision)
 }
 
-type fakeHandler struct{ calls chan call }
+type fakeHandler struct {
+	calls  chan call
+	frozen atomic.Bool
+}
+
+func (h *fakeHandler) Alive() bool { return !h.frozen.Load() }
 
 func (h *fakeHandler) Event(p engine.Peer, ev wire.Event) {
 	h.calls <- call{what: "event", peer: p, ev: ev}
@@ -200,7 +215,7 @@ func (h *testHub) code(t *testing.T, name string, mayApprove bool) string {
 func (h *testHub) paired(t *testing.T, name string, mayApprove bool) Identity {
 	t.Helper()
 	id := mustIdentity(t)
-	if _, err := join(t.Context(), h.code(t, name, mayApprove), id, anyAddr, fast); err != nil {
+	if _, err := join(t.Context(), h.code(t, name, mayApprove), id, anyAddr, patient()); err != nil {
 		t.Fatal(err)
 	}
 	return id

@@ -34,12 +34,12 @@ func TestRandomSequences(t *testing.T) {
 	t.Logf("%+v", total)
 	if total.asks < 10*sequences || total.held < 2*sequences || total.allows < sequences/2 ||
 		total.denies < sequences/10 || total.refused < sequences || total.bumps < sequences/10 ||
-		total.byHolding < sequences/10 || total.revoked < sequences/100 {
+		total.byHolding < sequences/10 || total.revoked < sequences/100 || total.letGo < sequences/100 {
 		t.Errorf("the sequences reach too little: %+v", total)
 	}
 }
 
-type counts struct{ asks, held, allows, denies, byHolding, refused, revoked, bumps int }
+type counts struct{ asks, held, allows, denies, byHolding, refused, revoked, bumps, letGo int }
 
 func (c *counts) add(o counts) {
 	c.asks += o.asks
@@ -50,6 +50,7 @@ func (c *counts) add(o counts) {
 	c.revoked += o.revoked
 	c.refused += o.refused
 	c.bumps += o.bumps
+	c.letGo += o.letGo
 }
 
 type modelAsk struct {
@@ -82,6 +83,7 @@ type model struct {
 	tags    map[string]bool
 	nextID  int
 	presses map[Control]modelPress
+	space   bool // held down by c5
 
 	// What is on show, and since when.
 	selected SessionRef
@@ -112,6 +114,9 @@ func newModel(t *testing.T, seed uint64) *model {
 	o.Controls["a2"] = Gesture{Hold: "approve"}
 	o.Controls["kp"] = Gesture{Hold: "approve"}
 	o.Controls["jd"] = Gesture{Hold: "decline"}
+	if m.chance(50) {
+		o.Controls["c5"] = Gesture{WhileHeld: "key:Space"}
+	}
 	if m.chance(50) {
 		o.Controls["c2"] = Gesture{Tap: "approve", Hold: "to_screen"}
 	}
@@ -217,6 +222,7 @@ func (m *model) setPad(p PadStatus) {
 	}
 	m.pad = p
 	clear(m.presses)
+	m.space = false
 	m.check(m.e.Pad(m.now, p), nil)
 	if !m.canHold() && len(m.open) > 0 {
 		m.fail("requests are held without a pad that can answer")
@@ -385,6 +391,9 @@ func (m *model) tick() {
 			m.fail("a proper hold for %s did nothing", d)
 		}
 	}
+	if m.space && m.guarded() {
+		m.fail("Space stays down while a session waits")
+	}
 	for _, a := range m.open {
 		if !m.now.Before(a.deadline) {
 			m.fail("%v is held past its time", a.ref)
@@ -511,6 +520,9 @@ func (m *model) input(in Input) {
 		}
 	}
 
+	if in.Control == "c5" && in.Kind == Up {
+		m.space = false
+	}
 	out := m.e.Input(m.now, in)
 	for _, effect := range out {
 		if keys, ok := effect.(SendKeys); ok && keys.Chord == "Enter" {
@@ -551,6 +563,12 @@ func (m *model) answers(action string, p modelPress, d wire.Decision) *modelAsk 
 }
 
 func (m *model) checkGuard() {
+	if m.guarded() {
+		m.fail("a key was typed while a session waits")
+	}
+}
+
+func (m *model) guarded() bool {
 	waiting, selectedWaits := false, false
 	for _, s := range m.saved {
 		if s.Ref.Machine == "" && (s.State == StateAsking || s.State == StateScreen) {
@@ -558,9 +576,7 @@ func (m *model) checkGuard() {
 			selectedWaits = selectedWaits || s.Ref == m.selected
 		}
 	}
-	if m.o.GuardKeys && waiting && !(selectedWaits && m.inFront) {
-		m.fail("Enter was typed while a session waits")
-	}
+	return m.o.GuardKeys && waiting && !(selectedWaits && m.inFront)
 }
 
 func (m *model) onKey(key int) SessionRef {
@@ -590,6 +606,19 @@ func (m *model) close(a *modelAsk) {
 func (m *model) check(out []Effect, mayDecide func(wire.Decision, *modelAsk) bool) {
 	decisions := 0
 	for _, effect := range out {
+		switch keys := effect.(type) {
+		case SendKeys:
+			if keys.Hold && keys.Chord == "Space" {
+				m.checkGuard()
+				m.space = true
+			}
+		case ReleaseKeys:
+			if !m.space {
+				m.fail("released a key that was not down")
+			}
+			m.space = false
+			m.letGo++
+		}
 		answer, ok := effect.(Answer)
 		if !ok {
 			continue

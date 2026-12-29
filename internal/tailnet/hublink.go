@@ -34,7 +34,7 @@ func (hl *hubLink) serve() {
 	hl.beforeWrite = hl.checkReply
 	hl.stillValid = func() bool {
 		_, err := hl.peer()
-		return err == nil
+		return err == nil && hl.hub.o.Handler.Alive()
 	}
 	var pump sync.WaitGroup
 	pump.Go(hl.pump)
@@ -84,6 +84,14 @@ func (hl *hubLink) receive(f frame) error {
 		}
 		if f.Event.Kind != wire.KindAsk {
 			hl.hub.o.Handler.Event(peer, *f.Event)
+			return nil
+		}
+		if f.unknown {
+			// It could change what is being asked.
+			hl.reply(f.Event.Request.ID, wire.NoDecision)
+			onScreen := *f.Event
+			onScreen.Kind, onScreen.Request = wire.KindScreenWait, nil
+			hl.hub.o.Handler.Event(peer, onScreen)
 			return nil
 		}
 		return hl.ask(peer, *f.Event)

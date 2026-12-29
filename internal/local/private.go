@@ -103,7 +103,7 @@ func absoluteTarget(parent, target string) string {
 }
 
 func errRedirectable(link string) error {
-	return fmt.Errorf("%s is a link that someone else on this computer could change. Set %s to a folder that does not go through it", link, homeVariable)
+	return fmt.Errorf("%s is a link that someone else on this computer could change. Set %s to a folder that does not go through it", link, HomeVariable)
 }
 
 // WritePrivate replaces the file at path in one step, so a reader sees either

@@ -172,7 +172,7 @@ func TestBadCodes(t *testing.T) {
 	noLeaks(t)
 	h := startHub(t)
 	try := func(code string) error {
-		_, err := join(t.Context(), code, mustIdentity(t), anyAddr, fast)
+		_, err := join(t.Context(), code, mustIdentity(t), anyAddr, patient())
 		return err
 	}
 	good := h.code(t, "laptop", true)
@@ -197,15 +197,6 @@ func TestBadCodes(t *testing.T) {
 		t.Fatalf("expired code: %v", err)
 	}
 
-	locked := h.code(t, "tower", true)
-	for range maxFailures {
-		if err := try(wrong.String()); !errors.Is(err, errCodeRefused) {
-			t.Fatalf("wrong code: %v", err)
-		}
-	}
-	if err := try(locked); !errors.Is(err, errCodeRefused) {
-		t.Fatalf("right code after too many wrong ones: %v", err)
-	}
 	if err := try(h.code(t, "tower", true)); err != nil {
 		t.Fatalf("a new code: %v", err)
 	}
@@ -232,7 +223,9 @@ func expire(t *testing.T, s *Store) {
 
 func TestOneTryPerConnection(t *testing.T) {
 	noLeaks(t)
-	h := startHub(t)
+	var log logBuffer
+	h := startHub(t, func(o *HubOptions) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	h.listens(t)
 	h.code(t, "laptop", true)
 	l := rawClient(t, h, mustIdentity(t))
 	bad := frame{T: framePair, V: wire.Version, Proof: make([]byte, 32)}
@@ -241,9 +234,9 @@ func TestOneTryPerConnection(t *testing.T) {
 	}
 	_ = l.write(bad)
 	l.wantClosed(t)
-	p, err := h.store.readPending()
-	if err != nil || p.Failures != 1 {
-		t.Fatalf("%d tries counted, %v", p.Failures, err)
+	h.stop()
+	if n := strings.Count(log.String(), "Refused to pair"); n != 1 {
+		t.Fatalf("%d tries:\n%s", n, log.String())
 	}
 }
 
@@ -598,6 +591,16 @@ func TestTooManyOpenRequests(t *testing.T) {
 // A satellite must not believe a reply that names another request.
 func TestReplyForAnotherRequest(t *testing.T) {
 	noLeaks(t)
+	for name, last := range map[string]string{
+		"a decision nobody knows": `{"t":"reply","reply":{"v":1,"request_id":"00000000-request-0001","decision":"allow always"}}`,
+		"a field nobody knows":    `{"t":"reply","reply":{"v":1,"request_id":"00000000-request-0001","decision":"allow","only_if":"asked"}}`,
+		"a field next to it":      `{"t":"reply","not":true,"reply":{"v":1,"request_id":"00000000-request-0001","decision":"allow"}}`,
+	} {
+		t.Run(name, func(t *testing.T) { replyForAnotherRequest(t, last) })
+	}
+}
+
+func replyForAnotherRequest(t *testing.T, last string) {
 	hubID, id := mustIdentity(t), mustIdentity(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -608,7 +611,7 @@ func TestReplyForAnotherRequest(t *testing.T) {
 		`{"t":"reply"}`,
 		`{"t":"reply","reply":{"v":1,"request_id":"","decision":"allow"}}`,
 		`{"t":"reply","reply":{"v":1,"request_id":"00000000-request-0002","decision":"allow"}}`,
-		`{"t":"reply","reply":{"v":1,"request_id":"00000000-request-0001","decision":"allow always"}}`,
+		last,
 		`{"t":"reply","reply":{"v":1,"request_id":"00000000-request-0001","decision":"allow"}}`,
 	}
 	stop := make(chan struct{})
@@ -648,7 +651,7 @@ func TestReplyForAnotherRequest(t *testing.T) {
 	connected(t, s)
 	got := newAnswers()
 	s.Ask(ask("a", 1), got.give)
-	got.want(t, wire.NoDecision) // the fourth reply, with a decision nobody knows
+	got.want(t, wire.NoDecision) // from last
 	got.none(t)
 	close(stop)
 	<-served
@@ -825,4 +828,109 @@ func TestHandlerMayAnswerAtOnce(t *testing.T) {
 	got.want(t, wire.Deny)
 	stop()
 	h.next(t, "lost")
+}
+
+// A newer version could use a field to say that a request is special.
+func TestRequestWithAnUnknownFieldGoesToTheScreen(t *testing.T) {
+	noLeaks(t)
+	h := startHub(t)
+	l := rawConnected(t, h, h.paired(t, "laptop", true))
+	_, _ = io.WriteString(l.conn, `{"t":"event","event":{"v":1,"tool":"claude","session":"00000000-a","kind":"ask",`+
+		`"request":{"id":"00000000-request-0001","tool_name":"Bash","summary":"x","detail":"ls","answerable":true,"wait_ms":60000,"sudo":true}}}`+"\n")
+	if f := l.nextFrame(t); f.Reply == nil || f.Reply.RequestID != "00000000-request-0001" || f.Reply.Decision != wire.NoDecision {
+		t.Errorf("got %+v", f)
+	}
+	if c := h.next(t, "event"); c.ev.Kind != wire.KindScreenWait || c.ev.Request != nil {
+		t.Errorf("the handler got %+v", c.ev)
+	}
+
+	// In a mere state it changes nothing.
+	_, _ = io.WriteString(l.conn, `{"t":"event","event":{"v":1,"tool":"claude","session":"00000000-a","kind":"done","mood":"good"}}`+"\n")
+	if c := h.next(t, "event"); c.ev.Kind != wire.KindDone {
+		t.Errorf("the handler got %+v", c.ev)
+	}
+}
+
+// The connection of a hub that no longer handles anything has to end, because
+// the other computer can't tell.
+func TestFrozenHubLetsGo(t *testing.T) {
+	noLeaks(t)
+	h := startHub(t)
+	s, _ := startSatellite(t, h.paired(t, "laptop", true), h.info)
+	connected(t, s)
+	got := newAnswers()
+	s.Ask(ask("a", 1), got.give)
+	h.next(t, "ask")
+	got.none(t)
+	h.frozen.Store(true)
+	got.want(t, wire.NoDecision)
+}
+
+func TestPairingKeepsItsPlace(t *testing.T) {
+	noLeaks(t)
+	h := startHub(t)
+	info, _ := h.info()
+	id := mustIdentity(t)
+	var waiting []*link
+	err := withLock(h.store.home, func() error {
+		for range maxCallersPerAddr {
+			l := rawClient(t, h, id)
+			waiting = append(waiting, l)
+			l.mustWrite(t, frame{T: framePair, V: wire.Version, Proof: make([]byte, 32)})
+		}
+		time.Sleep(settle)
+		if l, err := dial(t.Context(), info, id, anyAddr, fast); err == nil {
+			l.close()
+			return errors.New("one more caller got in while the others wait for the lock")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range waiting {
+		l.wantClosed(t)
+	}
+	eventually(t, "there is room again", func() bool {
+		l, err := dial(t.Context(), info, id, anyAddr, fast)
+		if err == nil {
+			l.close()
+		}
+		return err == nil
+	})
+}
+
+func TestCodesNobodyAskedForAreNotLogged(t *testing.T) {
+	noLeaks(t)
+	var log logBuffer
+	h := startHub(t, func(o *HubOptions) { o.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	h.listens(t)
+	for range 5 {
+		l := rawClient(t, h, mustIdentity(t))
+		l.mustWrite(t, frame{T: framePair, V: wire.Version, Proof: make([]byte, 32)})
+		l.wantClosed(t)
+	}
+	if strings.Contains(log.String(), "pair") {
+		t.Errorf("logged:\n%s", log.String())
+	}
+}
+
+func TestHubSaysWhyNobodyCanConnect(t *testing.T) {
+	noLeaks(t)
+	var up atomic.Bool
+	problems := make(chan string, 1000)
+	startHub(t, func(o *HubOptions) {
+		o.Problem = func(what string) { problems <- what }
+		o.Addr = func(ctx context.Context) (netip.Addr, error) {
+			if !up.Load() {
+				return netip.Addr{}, ErrNoAddress
+			}
+			return loopbackAddr(ctx)
+		}
+	})
+	if got := <-problems; got != ErrNoAddress.Error() {
+		t.Errorf("got %q", got)
+	}
+	up.Store(true)
+	eventually(t, "the problem is gone", func() bool { return <-problems == "" })
 }

@@ -22,7 +22,7 @@ func verifyPrivate(dir string) error {
 		return fmt.Errorf("%s was replaced while agentdeck was checking it. Try again", dir)
 	}
 	if owner(info) != os.Geteuid() {
-		return fmt.Errorf("%s belongs to another user. Set %s to a folder of your own", dir, homeVariable)
+		return fmt.Errorf("%s belongs to another user. Set %s to a folder of your own", dir, HomeVariable)
 	}
 	if mode := info.Mode().Perm(); mode != 0o700 {
 		return fmt.Errorf("%s has access mode %04o and needs 0700, so that only you can open it. Run: chmod 700 '%s'", dir, mode, dir)

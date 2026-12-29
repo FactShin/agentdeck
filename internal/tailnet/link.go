@@ -2,6 +2,7 @@ package tailnet
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -48,6 +49,10 @@ type frame struct {
 	Event  *wire.Event `json:"event,omitempty"`
 	Reply  *wire.Reply `json:"reply,omitempty"`
 	ID     string      `json:"id,omitempty"`
+
+	// unknown is set for a request or a reply with a field that this version
+	// does not know. It must not lead to a decision.
+	unknown bool
 }
 
 // link is one connection after the TLS handshake. One goroutine reads from it.
@@ -111,6 +116,11 @@ func (l *link) read() (frame, error) {
 	var f frame
 	if err := json.Unmarshal(line, &f); err != nil {
 		return frame{}, errors.New("unreadable message")
+	}
+	if f.Reply != nil || f.Event != nil && f.Event.Kind == wire.KindAsk {
+		strict := json.NewDecoder(bytes.NewReader(line))
+		strict.DisallowUnknownFields()
+		f.unknown = strict.Decode(&frame{}) != nil
 	}
 	return f, nil
 }

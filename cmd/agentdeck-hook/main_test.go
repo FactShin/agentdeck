@@ -44,6 +44,14 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
 		return 1
 	}
+	// Windows checks a new program for viruses before its first start. That
+	// would count as the program's own time in the tests that measure it.
+	first := exec.Command(program, "claude")
+	first.Env = append(os.Environ(), "AGENTDECK_HOME="+dir)
+	if err := first.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "first start: %v\n", err)
+		return 1
+	}
 	return m.Run()
 }
 

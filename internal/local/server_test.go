@@ -44,6 +44,7 @@ type fakeHandler struct {
 	events chan wire.Event
 	asks   chan asked
 	status any
+	stop   func()
 }
 
 func newFakeHandler() *fakeHandler {
@@ -52,6 +53,7 @@ func newFakeHandler() *fakeHandler {
 
 func (h *fakeHandler) Event(ev wire.Event) { h.events <- ev }
 func (h *fakeHandler) Status() any         { return h.status }
+func (h *fakeHandler) Stop()               { h.stop() }
 func (h *fakeHandler) Ask(ev wire.Event, answer func(wire.Decision)) func() {
 	a := asked{ev, answer, new(atomic.Int32), make(chan struct{})}
 	h.asks <- a
@@ -557,11 +559,34 @@ func TestLongHomeIsRefused(t *testing.T) {
 		"Serve":  Serve(context.Background(), home, newFakeHandler()),
 		"Status": func() error { _, err := Status(context.Background(), home); return err }(),
 	} {
-		if err == nil || !strings.Contains(err.Error(), "path is too long") || !strings.Contains(err.Error(), homeVariable) {
+		if err == nil || !strings.Contains(err.Error(), "path is too long") || !strings.Contains(err.Error(), HomeVariable) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if _, err := os.Lstat(home); err == nil {
 		t.Error("the folder was created anyway")
+	}
+}
+
+func TestStopCommand(t *testing.T) {
+	home := newHome(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newFakeHandler()
+	h.status, h.stop = struct{}{}, cancel
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, home, h) }()
+	waitFor(t, "the companion", func() bool { _, err := Status(t.Context(), home); return err == nil })
+	if err := Stop(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Status(t.Context(), home); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("after stopping: %v", err)
+	}
+	if err := receive(t, "the server to stop", done); err != nil {
+		t.Error(err)
+	}
+	if err := Stop(t.Context(), home); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("stopping twice: %v", err)
 	}
 }

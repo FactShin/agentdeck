@@ -42,6 +42,7 @@ func TestValidate(t *testing.T) {
 		"tool":             func(e *Event) { e.Tool = "other" },
 		"no session":       func(e *Event) { e.Session = "" },
 		"long session":     func(e *Event) { e.Session = strings.Repeat("a", 129) },
+		"long folder":      func(e *Event) { e.Cwd = strings.Repeat("a", 4097) },
 		"kind":             func(e *Event) { e.Kind = "allow" },
 		"ask, no request":  func(e *Event) { e.Kind = KindAsk },
 		"request, no ask":  func(e *Event) { e.Request = &Request{ID: testID} },

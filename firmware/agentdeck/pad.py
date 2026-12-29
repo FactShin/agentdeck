@@ -82,7 +82,7 @@ class Pad:
     def close(self):
         """Lets go of every key and turns everything off."""
         try:
-            self._typist.release_all()
+            self._typist.close()
         finally:
             self._strip.show([lights.BLACK] * 6, self._clock())
             if self._screen is not None:
@@ -226,6 +226,10 @@ class Pad:
         self._view.colors = colors
 
     def _type(self, message):
+        if message.get("e") == "release":  # a prompt appeared that it could answer
+            if isinstance(message.get("c"), str):
+                self._typist.release(message["c"])
+            return
         codes = message.get("k")
         if not _are_codes(codes):
             return
@@ -278,7 +282,11 @@ class Pad:
             complete = self._screen.draw(rows, color)
         except Exception as error:
             print("The screen stopped working:", error)
-            self._screen = None
+            # Dark, so that no old request stays readable. The object is kept,
+            # because the pin of a freed one floats, and many screens then
+            # light up again.
+            self._screen.off()
+            self._dark_screen, self._screen = self._screen, None
             self._link.screen = False
             self._start_over(self._clock())  # the next hello says there is no screen
             return

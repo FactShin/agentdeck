@@ -20,21 +20,24 @@ import (
 	"agentdeck/internal/local"
 	"agentdeck/internal/pad"
 	"agentdeck/internal/sim"
+	"agentdeck/internal/wire"
 )
 
 const (
 	allowed  = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
-	soon     = 5 * time.Second
+	soon     = 30 * time.Second // only a failing test waits this long
 	shopID   = "00000000-0000-4000-8000-000000000001"
 	serverID = "00000000-0000-4000-8000-000000000002"
 )
 
-// fakeCard shows everything at once, or nothing if broken.
+// fakeCard shows everything at once, or nothing if broken. Details longer than
+// room do not fit, unless it is 0.
 type fakeCard struct {
 	mu      sync.Mutex
 	content desktop.CardContent
 	broken  bool
-	onShown func(string)
+	room    int
+	events  desktop.CardEvents
 }
 
 func (c *fakeCard) Set(content desktop.CardContent) {
@@ -42,7 +45,13 @@ func (c *fakeCard) Set(content desktop.CardContent) {
 	defer c.mu.Unlock()
 	c.content = content
 	if content.Tag != "" && !c.broken {
-		go c.onShown(content.Tag)
+		go c.events.Shown(content.Tag)
+	}
+}
+
+func (c *fakeCard) Check(content desktop.CardContent) {
+	if c.room > 0 && len(content.Detail) > c.room {
+		go c.events.TooLong(content.Tag)
 	}
 }
 
@@ -80,8 +89,8 @@ func startHub(t *testing.T, finder pad.Finder, sandbox bool, change func(*HubOpt
 	o := HubOptions{
 		Home: r.home, Config: config.Default(), Finder: finder, Sandbox: sandbox,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		NewCard: func(onShown func(string), _ func()) (Card, error) {
-			r.card.onShown = onShown
+		NewCard: func(events desktop.CardEvents) (Card, error) {
+			r.card.events = events
 			return r.card, nil
 		},
 	}
@@ -275,6 +284,118 @@ func TestNothingToShowARequestOn(t *testing.T) {
 	r.until("the pad is connected", func() bool { return v.Snapshot().Connected })
 	if got := r.answer(r.ask("codex", shopID, "npm test")); got != "" {
 		t.Errorf("got %q", got)
+	}
+	if s := r.status(); !s.Blind {
+		t.Errorf("the status does not say why: %+v", s)
+	}
+}
+
+func (r *rig) status() Status {
+	r.t.Helper()
+	raw, err := local.Status(context.Background(), r.home)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var s Status
+	if err := json.Unmarshal(raw, &s); err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+// The agent asks on the screen at once instead of after the whole wait.
+func TestRequestThatDoesNotFitGoesToTheScreen(t *testing.T) {
+	long := "echo " + strings.Repeat("one more step, ", 60)
+	for _, tt := range []struct {
+		name         string
+		screen, card bool
+		command      string
+		held         bool
+	}{
+		{"card, fits", false, true, "npm test", true},
+		{"card, too long", false, true, long, false},
+		{"screen, fits", true, false, "npm test", true},
+		{"screen, too long", true, false, long, false},
+		{"only the screen has room", true, true, "npm run test", true},
+		{"neither has room", true, true, long, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := sim.New(sim.Options{Screen: tt.screen})
+			r := startHub(t, v.Finder(), true, func(o *HubOptions, c *fakeCard) {
+				c.room = 10
+				if !tt.card {
+					o.NewCard = nil
+				}
+			})
+			r.until("the pad is connected", func() bool { return v.Snapshot().Connected })
+			shop := r.ask("claude", shopID, tt.command)
+			if tt.held {
+				r.untilLit(v, 1, engine.StateAsking)
+				r.stillWaiting(shop)
+				return
+			}
+			if got := r.answer(shop); got != "" {
+				t.Errorf("got %q", got)
+			}
+			r.untilLit(v, 1, engine.StateScreen)
+		})
+	}
+}
+
+func TestStopCommand(t *testing.T) {
+	v := sim.New(sim.Options{})
+	r := startHub(t, v.Finder(), true, nil)
+	shop := r.ask("claude", shopID, "npm test")
+	r.untilLit(v, 1, engine.StateAsking)
+	if err := local.Stop(context.Background(), r.home); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.answer(shop); got != "" {
+		t.Errorf("stopping gave %q", got)
+	}
+	if err := <-r.done; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHeldKeyIsLetGoWhenAPromptAppears(t *testing.T) {
+	v := sim.New(sim.Options{})
+	r := startHub(t, v.Finder(), true, func(o *HubOptions, _ *fakeCard) {
+		o.Config.Controls["c5"] = engine.Gesture{WhileHeld: "key:Space"}
+	})
+	r.until("the pad is connected", func() bool { return v.Snapshot().Connected })
+	if err := v.Press("c5"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("Space is down", func() bool { return len(v.Snapshot().Holding) == 1 })
+	r.ask("claude", shopID, "npm test")
+	r.until("Space is let go", func() bool { return len(v.Snapshot().Holding) == 0 })
+}
+
+func TestSessionsOfAnUnpairedComputerLeave(t *testing.T) {
+	r := startHub(t, sim.New(sim.Options{}).Finder(), true, nil)
+	ev := wire.Event{V: wire.Version, Tool: wire.Claude, Session: serverID, Kind: wire.KindWorking, Cwd: "/home/you/web-shop"}
+	r.hub.call(func(now time.Time) {
+		r.hub.carryOut(r.hub.engine.Event(now, engine.Peer{Name: "laptop"}, ev))
+	})
+	r.untilKeys("w-----")
+	r.until("the key is free", func() bool { return r.keys() == "------" })
+}
+
+// Other computers keep their connection only while the loop works.
+func TestFrozenLoopIsNoticed(t *testing.T) {
+	r := startHub(t, sim.New(sim.Options{}).Finder(), true, nil)
+	if !r.hub.responds() {
+		t.Error("a working loop does not respond")
+	}
+	release := make(chan struct{})
+	r.hub.call(func(time.Time) { <-release })
+	if r.hub.responds() {
+		t.Error("a frozen loop responds")
+	}
+	close(release)
+	if !r.hub.responds() {
+		t.Error("the loop is back but does not respond")
 	}
 }
 

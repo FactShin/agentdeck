@@ -109,7 +109,7 @@ func (w *cardWindow) write(dc uintptr, style textStyle, c color, x, y int, text 
 	}
 	defer t.free()
 	procSetTextColor.Call(dc, uintptr(swapRedBlue(c)))
-	return t.draw(x, y)
+	return t.draw(x, y, w.lineHeight(style))
 }
 
 func fill(dc uintptr, a area, c color) bool  { return withBrush(procFillRect, dc, a, c) }

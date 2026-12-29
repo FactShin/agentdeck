@@ -31,6 +31,8 @@ type Handler interface {
 	Ask(ev wire.Event, answer func(wire.Decision)) (gone func())
 	// Status returns something that encodes to JSON without private text.
 	Status() any
+	// Stop asks the companion to end. It must not wait for that.
+	Stop()
 }
 
 const (
@@ -41,13 +43,16 @@ const (
 	maxAcceptFails = 50 // in a row
 )
 
-// statusLine asks the companion about itself, over the same socket.
+// statusLine asks the companion about itself or tells it to stop, over the same socket.
 type statusLine struct {
 	V  int    `json:"v"`
 	Op string `json:"op"`
 }
 
-const statusOp = "status"
+const (
+	statusOp = "status"
+	stopOp   = "stop"
+)
 
 type server struct {
 	handler  Handler
@@ -146,8 +151,15 @@ func (s *server) serve(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if control.Op != "" {
-		if control.V == wire.Version && control.Op == statusOp {
+		if control.V != wire.Version {
+			return
+		}
+		switch control.Op {
+		case statusOp:
 			send(conn, s.handler.Status())
+		case stopOp:
+			send(conn, struct{}{})
+			s.handler.Stop()
 		}
 		return
 	}

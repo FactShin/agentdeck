@@ -142,8 +142,12 @@ class ScreenTest(unittest.TestCase):
 
     def test_a_screen_that_fails_later_is_reported(self):
         desk = self.desk()
+        self.request(desk, "5a5a", "head", "zero")
+        desk.received()
+        self.assertGreater(desk.world.pwm["GP1"], 0)
         desk.world.screen_error = True
         self.request(desk, "7be1", "head", "one")
+        self.assertEqual(desk.world.pwm["GP1"], 0)  # the old request is gone
         self.assertEqual([(m["t"], m["screen"]) for m in desk.received()], [("hello", 0)])
         desk.tap("c6")
         self.assertEqual(desk.world.typed(), [])  # not plain mode, just a moment

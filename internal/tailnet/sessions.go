@@ -93,6 +93,17 @@ func nextState(old, ev wire.Event) wire.Event {
 	return firstState(ev)
 }
 
+// withProcess lists the open sessions whose process is known.
+func (s *sessions) withProcess() []wire.Event {
+	var out []wire.Event
+	for _, last := range s.byKey {
+		if last.ev.PID != 0 && last.ev.Kind != wire.KindEnd {
+			out = append(out, last.ev)
+		}
+	}
+	return out
+}
+
 // answered notes that the hub decided a request, so its session goes on.
 func (s *sessions) answered(r *heldRequest) {
 	last := s.byKey[sessionKey{r.tool, r.session}]
@@ -122,11 +133,13 @@ func olderThan(a, b *lastState) bool {
 
 // replay lists one event per session for a new link, the quietest first. It
 // forgets sessions that have ended, once reported, and sessions that have been
-// quiet for forgetAfter unless they are working.
+// quiet for forgetAfter. A long turn can be quiet, so a working session stays
+// while its process is known. endDead removes it when that is gone.
 func (s *sessions) replay(now time.Time, forgetAfter time.Duration) []wire.Event {
 	var list []*lastState
 	for key, last := range s.byKey {
-		quiet := now.Sub(last.at) > forgetAfter && last.ev.Kind != wire.KindWorking && last.ev.Kind != wire.KindPrompt
+		working := (last.ev.Kind == wire.KindWorking || last.ev.Kind == wire.KindPrompt) && last.ev.PID != 0
+		quiet := now.Sub(last.at) > forgetAfter && !working
 		if quiet || last.ev.Kind == wire.KindEnd {
 			delete(s.byKey, key)
 		}

@@ -14,6 +14,7 @@ type gridRuler struct{ char, line int }
 func (g gridRuler) width(_ textStyle, s string) int { return g.char * utf8.RuneCountInString(s) }
 func (g gridRuler) lineHeight(textStyle) int        { return g.line }
 func (g gridRuler) px(units int) int                { return units }
+func (g gridRuler) unclear(textStyle, rune) bool    { return false }
 
 var testRuler = gridRuler{8, 18}
 
@@ -45,12 +46,33 @@ func TestVisibleText(t *testing.T) {
 		{"terminal codes", "\x1b[2K", "<U+001B>[2K"},
 		{"tag characters", "\U000e0041", "<U+E0041>"},
 	} {
-		if got := visibleText(tc.in, true); got != tc.want {
+		if got := visibleText(tc.in, true, clearLetters); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if got := visibleText("one\ntwo", false); got != "one<U+000A>two" {
+	if got := visibleText("one\ntwo", false, clearLetters); got != "one<U+000A>two" {
 		t.Errorf("line break in a single line: got %q", got)
+	}
+}
+
+// clearLetters knows a few letters that look like Latin ones.
+func clearLetters(r rune) bool {
+	return strings.ContainsRune("\u0430\u0435\u043e\u0440\u0441\u2010", r)
+}
+
+func TestLookAlikes(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"one letter in a Latin word", "g\u043ethub.com", "g<U+043E>thub.com"},
+		{"a whole word of them", "\u0441\u043e\u0440 a b", "<U+0441><U+043E><U+0440> a b"},
+		{"a word nobody takes for Latin", "echo \u043f\u0440\u0438\u0432\u0435\u0442", "echo \u043f\u0440\u0438\u0432\u0435\u0442"},
+		{"the next word counts on its own", "\u043f\u0440\u0438 \u0441\u0440", "\u043f\u0440\u0438 <U+0441><U+0440>"},
+		{"a dash", "rm \u2010rf", "rm <U+2010>rf"},
+		{"up to three accents", "e\u0301\u0302\u0303", "e\u0301\u0302\u0303"},
+		{"a tower of them", "e\u0305\u0305\u0305\u0305\u0305x\u0305", "e\u0305\u0305\u0305<U+0305><U+0305>x\u0305"},
+	} {
+		if got := visibleText(tc.in, true, clearLetters); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agentdeck/internal/app"
 	"agentdeck/internal/config"
 	"agentdeck/internal/local"
 	"agentdeck/internal/tailnet"
@@ -31,6 +33,10 @@ func cmdPair(args []string) error {
 	}
 	if !c.Network.Enabled {
 		return errors.New("other computers are turned off. Set enabled = true under [network] in agentdeck.toml, restart agentdeck, and try again")
+	}
+	running, err := runningNetwork(home)
+	if err != nil {
+		return err
 	}
 	if err := local.EnsurePrivate(home); err != nil {
 		return err
@@ -54,7 +60,29 @@ func cmdPair(args []string) error {
 	}
 	fmt.Printf("On %s, run this within %d minutes:\n\n  agentdeck join %s\n\n", name, int(tailnet.PairingTTL.Minutes()), code)
 	fmt.Println("The code works once. Keep it to yourself.")
+	if !running {
+		fmt.Println("agentdeck is not running here. Start it before you use the code.")
+	}
 	return nil
+}
+
+// runningNetwork reports whether a companion runs here. It fails if that one
+// was started before other computers were turned on.
+func runningNetwork(home string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	raw, err := local.Status(ctx, home)
+	if errors.Is(err, local.ErrNotRunning) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var s app.Status
+	if json.Unmarshal(raw, &s) == nil && s.Network == "off" {
+		return false, errors.New("agentdeck was started before you turned on other computers. Run \"agentdeck stop\", start it again, and repeat this")
+	}
+	return true, nil
 }
 
 func cmdJoin(args []string) error {
@@ -93,6 +121,9 @@ func cmdJoin(args []string) error {
 func store() (*tailnet.Store, error) {
 	home, err := local.Home()
 	if err != nil {
+		return nil, err
+	}
+	if err := local.EnsurePrivate(home); err != nil {
 		return nil, err
 	}
 	return tailnet.NewStore(home, local.WritePrivate), nil

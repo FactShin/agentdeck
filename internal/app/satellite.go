@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"agentdeck/internal/config"
+	"agentdeck/internal/desktop"
 	"agentdeck/internal/local"
 	"agentdeck/internal/tailnet"
 	"agentdeck/internal/wire"
@@ -28,6 +29,7 @@ func RunSatellite(ctx context.Context, home string, c config.Config, log *slog.L
 		Identity:    id,
 		Hub:         func() (tailnet.HubInfo, error) { return tailnet.LoadHub(home) },
 		ForgetAfter: c.ForgetAfter,
+		Alive:       desktop.Alive,
 		Log:         log,
 	})
 	if err != nil {
@@ -40,13 +42,18 @@ func RunSatellite(ctx context.Context, home string, c config.Config, log *slog.L
 		defer close(linkDone)
 		link.Run(ctx)
 	}()
-	err = local.Serve(ctx, home, satelliteHandler{link})
+	err = local.Serve(ctx, home, satelliteHandler{link, cancel})
 	cancel()
 	<-linkDone
 	return err
 }
 
-type satelliteHandler struct{ link *tailnet.Satellite }
+type satelliteHandler struct {
+	link *tailnet.Satellite
+	stop func()
+}
+
+func (s satelliteHandler) Stop() { s.stop() }
 
 func (s satelliteHandler) Event(ev wire.Event) { s.link.Event(ev) }
 
@@ -55,5 +62,5 @@ func (s satelliteHandler) Ask(ev wire.Event, answer func(wire.Decision)) func() 
 }
 
 func (s satelliteHandler) Status() any {
-	return Status{Role: string(config.Satellite), Linked: s.link.Connected()}
+	return Status{Role: string(config.Satellite), Linked: s.link.Connected(), Network: s.link.Problem()}
 }

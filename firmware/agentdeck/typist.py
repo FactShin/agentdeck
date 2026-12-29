@@ -45,6 +45,19 @@ class Typist:
             self._held.clear()
             self._let_go()
 
+    def close(self):
+        """Lets go of every key, whatever was going on.
+
+        A reload or Ctrl-C can land between pressing and letting go. Then the
+        lists here no longer match what the computer sees, so this doesn't look
+        at them. It has to be the library's release_all(), because release()
+        without codes sends the last report again, with the key still in it.
+        """
+        self._held.clear()
+        self._sent = []
+        if self._keyboard is not None and self._usb_ready():
+            self._send(self._keyboard.release_all, ())
+
     def tick(self, now):
         """Finishes what could not be sent before. Call this often."""
         if not self._usb_ready():

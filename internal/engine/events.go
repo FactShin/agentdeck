@@ -46,6 +46,9 @@ func (e *Engine) event(now time.Time, from Peer, ev wire.Event) []Effect {
 		if ev.Kind == wire.KindEnd || !comesBack && e.justEnded(now, ref) {
 			return refuse(from, ev)
 		}
+		if from.Name != "" && e.sessionsFrom(from.Name) >= maxPerComputer {
+			return refuse(from, ev)
+		}
 		s = e.add(now, ref, ev.PID)
 		if ev.Kind == wire.KindStart {
 			s.base = StateIdle

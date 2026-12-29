@@ -333,6 +333,10 @@ def _keyboard_module(world, module):
             self._codes = [code for code in self._codes if code not in codes]
             self._send()
 
+        def release_all(self):
+            self._codes = []
+            self._send()
+
         def _send(self):
             modifiers = sum(1 << (code - 0xE0) for code in self._codes if code >= 0xE0)
             keys = [code for code in self._codes if code < 0xE0][-6:]

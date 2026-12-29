@@ -112,6 +112,9 @@ type SendKeys struct {
 	Control Control
 }
 
+// ReleaseKeys makes the pad let go of what it holds down for Control.
+type ReleaseKeys struct{ Control Control }
+
 // Focus brings the session's window to the front.
 type Focus struct{ Session SessionInfo }
 
@@ -121,11 +124,12 @@ type NewSession struct{ Session SessionInfo }
 // Nope tells the user a press did nothing. Key is 1 to 6, or 0 for the pad.
 type Nope struct{ Key int }
 
-func (Answer) effect()     {}
-func (SendKeys) effect()   {}
-func (Focus) effect()      {}
-func (NewSession) effect() {}
-func (Nope) effect()       {}
+func (Answer) effect()      {}
+func (SendKeys) effect()    {}
+func (ReleaseKeys) effect() {}
+func (Focus) effect()       {}
+func (NewSession) effect()  {}
+func (Nope) effect()        {}
 
 // KeyView is one agent key.
 type KeyView struct {
@@ -216,6 +220,10 @@ type Options struct {
 //	Pad(now, PadStatus) []Effect          the pad came, went or changed
 //	Shown(now, tag string)                the card or the pad's screen shows this request
 //	Hidden(now)                           nothing shows a request any more
+//	Held(tag) *Showing                    an open request, on show or not
+//	HeldTag(RequestRef) string            its tag
+//	CannotShow(now, tag string) []Effect  no view can show this request in full
+//	Forget(now, machine string) []Effect  that computer is no longer paired
 //	Input(now, Input) []Effect            a physical event
 //	Tick(now) []Effect                    call every 50 ms
 //	View(now) View

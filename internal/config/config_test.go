@@ -152,8 +152,8 @@ func TestEverySettingCanBeChanged(t *testing.T) {
 role = "satellite"
 forget_after = "45m"
 [approvals]
-codex_wait = "5m"
-claude_wait = "10m"
+codex_wait = "100s"
+claude_wait = "9m30s"
 claude_subagent_wait = "5s"
 require_view = false
 guard_keys = false
@@ -194,7 +194,7 @@ port = 1024
 	want := Default()
 	want.Role = Satellite
 	want.ForgetAfter = 45 * time.Minute
-	want.Approvals = Approvals{CodexWait: 5 * time.Minute, ClaudeWait: 10 * time.Minute, ClaudeSubagentWait: 5 * time.Second}
+	want.Approvals = Approvals{CodexWait: 100 * time.Second, ClaudeWait: 570 * time.Second, ClaudeSubagentWait: 5 * time.Second}
 	want.Card = Card{Corner: TopLeft}
 	want.Colors = Colors{Color{1, 2, 3}, Color{4, 5, 6}, Color{7, 8, 9}, Color{10, 11, 12}, Color{13, 14, 15}}
 	want.Timing = Timing{Hold: time.Second, DoublePress: 200 * time.Millisecond}
@@ -252,11 +252,11 @@ func TestProblemsNameTheSettingAndLine(t *testing.T) {
 		{"[controls.agent_keys]\ntap = \"approve\"", []string{"line 2", `"tap"`, "double, hold"}},
 		{"[controls.command_7]\ntap = \"approve\"", []string{"line 1", "[controls.command_7]"}},
 
-		{"[approvals]\ncodex_wait = \"4999ms\"", []string{"line 2", "codex_wait in [approvals]", "5s to 5m"}},
-		{"[approvals]\ncodex_wait = \"301s\"", []string{"5s to 5m"}},
+		{"[approvals]\ncodex_wait = \"4999ms\"", []string{"line 2", "codex_wait in [approvals]", "5s to 1m40s"}},
+		{"[approvals]\ncodex_wait = \"101s\"", []string{"5s to 1m40s"}},
 		{"[approvals]\nclaude_subagent_wait = \"6m\"", []string{"5s to 5m"}},
-		{"[approvals]\nclaude_wait = \"601s\"", []string{"5s to 10m"}},
-		{"[approvals]\nclaude_wait = \"-9m\"", []string{"5s to 10m"}},
+		{"[approvals]\nclaude_wait = \"571s\"", []string{"5s to 9m30s"}},
+		{"[approvals]\nclaude_wait = \"-9m\"", []string{"5s to 9m30s"}},
 		{"[approvals]\nclaude_wait = 9", []string{"9 is not a length of time"}},
 		{"[approvals]\nclaude_wait = \"9 minutes\"", []string{"not a length of time"}},
 		{"forget_after = \"0s\"", []string{"forget_after", "1m to 168h"}},

@@ -70,31 +70,18 @@ func TestCodeExpires(t *testing.T) {
 	}
 }
 
-func TestFiveWrongTriesLockPairing(t *testing.T) {
+// Otherwise any computer on the tailnet could stop the user from pairing.
+func TestWrongTriesDoNotUseUpTheCode(t *testing.T) {
 	s, secret := testStore(t, "laptop")
 	fp := mustIdentity(t).Fingerprint()
-	for i := range maxFailures {
-		// A second Store stands for a hub that was restarted in between.
-		again := NewStore(s.home, writeFile)
-		if _, err := again.redeem([]byte("nonsense"), testBinding, fp); !errors.Is(err, errBadCode) {
-			t.Fatalf("try %d gave %v", i, err)
+	for range 20 {
+		for _, proof := range [][]byte{[]byte("nonsense"), prove([]byte("another secret"), testBinding)} {
+			if _, err := s.redeem(proof, testBinding, fp); !errors.Is(err, errBadCode) {
+				t.Fatalf("got %v", err)
+			}
 		}
 	}
-	if _, err := s.redeem(prove(secret, testBinding), testBinding, fp); !errors.Is(err, errBadCode) {
-		t.Fatalf("the right code after %d wrong ones gave %v", maxFailures, err)
-	}
-	secret = newSecret(t, s, "laptop")
 	if _, err := s.redeem(prove(secret, testBinding), testBinding, fp); err != nil {
-		t.Fatalf("a new code did not unlock pairing: %v", err)
-	}
-}
-
-func TestFourWrongTriesDoNot(t *testing.T) {
-	s, secret := testStore(t, "laptop")
-	for range maxFailures - 1 {
-		_, _ = s.redeem(prove([]byte("another secret"), testBinding), testBinding, mustIdentity(t).Fingerprint())
-	}
-	if _, err := s.redeem(prove(secret, testBinding), testBinding, mustIdentity(t).Fingerprint()); err != nil {
 		t.Fatal(err)
 	}
 }

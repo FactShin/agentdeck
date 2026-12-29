@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -68,8 +69,30 @@ func cmdInstall(args []string) error {
 	if err := apply(changes); err != nil {
 		return err
 	}
-	fmt.Printf("\nDone. Start it with:\n\n  %s run\n", filepath.Join(bin, program("agentdeck")))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := startCommand(runtime.GOOS, filepath.Join(bin, program("agentdeck")))
+	if _, err := local.Status(ctx, home); err == nil {
+		fmt.Printf("\nThe old version is still running. Run \"agentdeck stop\", then start the new one with:\n\n%s\n", start)
+		return nil
+	}
+	fmt.Printf("\nDone. Start it with:\n\n%s\n", start)
 	return nil
+}
+
+var plainPath = regexp.MustCompile(`^[\w:\\/.-]+$`)
+
+// startCommand can be pasted into a terminal, whatever the user folder is
+// called.
+func startCommand(system, exe string) string {
+	switch {
+	case plainPath.MatchString(exe):
+		return "  " + exe + " run"
+	case system == "windows":
+		return "  In PowerShell:  & '" + strings.ReplaceAll(exe, "'", "''") + "' run\n" +
+			`  In cmd:         "` + exe + `" run`
+	}
+	return "  '" + strings.ReplaceAll(exe, "'", `'\''`) + "' run"
 }
 
 func cmdUninstall(args []string) error {
@@ -100,7 +123,7 @@ func cmdUninstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("\nDone. To remove everything else, stop agentdeck and delete", home)
+	fmt.Println("\nDone. To remove everything else, run \"agentdeck stop\" and delete", home)
 	return nil
 }
 
@@ -186,8 +209,10 @@ func copyPrograms(home, bin string) error {
 	if err != nil {
 		return err
 	}
-	if self, err = filepath.EvalSymlinks(self); err != nil {
-		return err
+	// Go can't follow a Windows junction here. The system can, so the path
+	// works as it is.
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
 	}
 	from := filepath.Dir(self)
 	for _, name := range []string{program("agentdeck"), program("agentdeck-hook")} {
@@ -208,14 +233,14 @@ func copyProgram(from, to string) error {
 	if err != nil {
 		return err
 	}
-	fresh := to + ".new"
-	if err := os.WriteFile(fresh, data, 0o700); err != nil {
-		return err
-	}
 	// Windows cannot replace a running program but can rename it.
 	old := to + ".old"
 	if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("an older agentdeck is still running, stop it and try again: %w", err)
+		return fmt.Errorf("an older agentdeck is still running. Run \"agentdeck stop\" and try again: %w", err)
+	}
+	fresh := to + ".new"
+	if err := os.WriteFile(fresh, data, 0o700); err != nil {
+		return err
 	}
 	if err := os.Rename(to, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -241,7 +266,11 @@ func cmdAutostart(args []string) error {
 	if _, err := os.Stat(exe); on && err != nil {
 		return errors.New("run \"agentdeck install\" first")
 	}
-	what, err := desktop.SetAutostart(on, exe, []string{"run", "--quiet"})
+	args = []string{"run", "--quiet"}
+	if os.Getenv(local.HomeVariable) != "" {
+		args = append(args, "--home", home) // the variable may not be set at login
+	}
+	what, err := desktop.SetAutostart(on, exe, args)
 	if err != nil {
 		return err
 	}

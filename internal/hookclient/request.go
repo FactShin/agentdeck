@@ -99,7 +99,7 @@ func (d description) checked() description {
 	case size > maxDetailChars || countLines(detail) > maxDetailLines:
 		detail = fmt.Sprintf("Too long to show here (%s, %d characters). %s", lines(countLines(detail)), size, atComputer)
 		d.partial = true
-	case emptyStretch.MatchString(d.summary) || emptyStretch.MatchString(d.detail):
+	case hasGap(d.summary) || hasGap(d.detail):
 		detail = "A long gap in it could hide a part. " + atComputer
 		d.partial = true
 	}

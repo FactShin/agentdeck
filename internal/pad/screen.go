@@ -54,6 +54,12 @@ func layout(v engine.View, now time.Time) (rows []string, tag string) {
 	return rows, tag
 }
 
+// FitsScreen reports whether the pad's screen can show a request in full.
+func FitsScreen(s engine.Showing, now time.Time) bool {
+	_, tag := layout(engine.View{Showing: &s}, now)
+	return tag != ""
+}
+
 func title(s *engine.Showing) []string {
 	tool := "Claude"
 	if s.Session.Ref.Tool == wire.Codex {

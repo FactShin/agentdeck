@@ -19,6 +19,7 @@ type screen struct {
 	dc      uintptr // for measuring text
 	fonts   [styleCount]uintptr
 	heights [styleCount]int
+	proof   proof
 }
 
 // refresh reads everything again. Any of it can change while the card is up.
@@ -51,6 +52,10 @@ func (s *screen) release() {
 		procDeleteDC.Call(s.dc)
 		s.dc = 0
 	}
+	if s.proof.bitmap != 0 {
+		procDeleteObject.Call(s.proof.bitmap)
+	}
+	s.proof = proof{}
 }
 
 func (s *screen) makeFonts() {
@@ -77,6 +82,7 @@ func (s *screen) makeFonts() {
 		procGetTextMetrics.Call(s.dc, uintptr(unsafe.Pointer(&tm)))
 		s.heights[i] = int(tm.height+tm.externalLeading) + s.px(1)
 	}
+	s.makeProof()
 }
 
 func createFont(face string, height, weight, pitch int) uintptr {

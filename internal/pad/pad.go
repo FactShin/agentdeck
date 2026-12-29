@@ -200,6 +200,11 @@ func (p *Pad) SendKeys(codes []byte, hold bool, control string) {
 	p.send(func(nonce string) any { m.N = nonce; return m })
 }
 
+// ReleaseKeys makes the pad let go of the keys it holds for a control.
+func (p *Pad) ReleaseKeys(control string) {
+	p.send(func(nonce string) any { return keyMsg{T: "key", N: nonce, E: "release", Control: control} })
+}
+
 // Nope blinks key 1 to 6, or every key for 0, because a press did nothing.
 func (p *Pad) Nope(key int) {
 	if key < 0 || key > engine.Keys {

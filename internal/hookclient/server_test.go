@@ -71,3 +71,5 @@ func TestWithTheRealServer(t *testing.T) {
 		t.Error("something answers after the server ended")
 	}
 }
+
+func (approver) Stop() {}

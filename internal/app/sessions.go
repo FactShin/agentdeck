@@ -17,10 +17,11 @@ import (
 // sessionFiles keeps the session list across restarts, so a session gets its
 // old key back, and writes the session log.
 type sessionFiles struct {
-	path   string
-	log    *local.SessionLog
-	saved  []byte
-	states map[engine.SessionRef]engine.State
+	path    string
+	log     *local.SessionLog
+	saved   []byte
+	problem string // why the last save failed
+	states  map[engine.SessionRef]engine.State
 }
 
 func openSessionFiles(home string) (sessionFiles, error) {
@@ -62,10 +63,15 @@ func (f *sessionFiles) load(log *slog.Logger) []engine.Saved {
 func (f *sessionFiles) save(list []engine.Saved, log *slog.Logger) {
 	b, err := json.Marshal(list)
 	if err == nil && !bytes.Equal(b, f.saved) {
-		err = local.WritePrivate(f.path, b)
-		f.saved = b
+		if err = local.WritePrivate(f.path, b); err == nil {
+			f.saved = b
+		}
 	}
-	if err != nil {
+	// It is tried again every few seconds, so the same problem is logged once.
+	if err == nil {
+		f.problem = ""
+	} else if err.Error() != f.problem {
+		f.problem = err.Error()
 		log.Warn("could not save the session list", "reason", err)
 	}
 }

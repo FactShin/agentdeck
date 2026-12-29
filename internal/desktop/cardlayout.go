@@ -21,6 +21,9 @@ type ruler interface {
 	width(style textStyle, s string) int
 	lineHeight(style textStyle) int
 	px(units int) int
+	// unclear reports whether a character that is not ASCII looks like one that
+	// is, or like nothing at all.
+	unclear(style textStyle, r rune) bool
 }
 
 type cardLine struct {
@@ -61,7 +64,7 @@ func fitCard(c CardContent, r ruler, maxWidth, maxHeight int) cardPage {
 }
 
 func layoutCard(c CardContent, r ruler, width, maxHeight int, tooLong bool) (cardPage, bool) {
-	list, complete := c.blocks(tooLong)
+	list, complete := c.blocks(tooLong, r.unclear)
 	page := cardPage{width: width, countdown: -1, complete: complete}
 	pad, gap := r.px(cardPadding), r.px(blockGap)
 

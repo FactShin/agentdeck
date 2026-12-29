@@ -57,6 +57,12 @@ class Desk:
         self.world.release(control)
         self.run(10)
 
+    def world_keyboard(self):
+        """The USB keyboard that the firmware sends its reports to."""
+        import usb_hid
+
+        return usb_hid.devices[0]
+
     def lights(self):
         """The colors of the last frame as (r, g, b), one per LED."""
         frame = self.world.frames[-1]
