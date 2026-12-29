@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -172,8 +173,11 @@ func asUTF8(data []byte) []byte {
 	return []byte(string(utf16.Decode(units)))
 }
 
-func git(args ...string) ([]byte, error) {
+func git(args ...string) ([]byte, error) { return gitWith(nil, args...) }
+
+func gitWith(stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -227,23 +231,22 @@ func checkStaged(words []string) ([]finding, error) {
 
 func checkHistory(words []string) ([]finding, error) {
 	var out []finding
-	commits, err := git("rev-list", "--all")
+	commits, err := git("log", "--all", "-z", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B")
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range strings.Fields(string(commits)) {
-		for _, f := range []string{"%an <%ae>", "%cn <%ce>"} {
-			id, err := git("show", "-s", "--format="+f, c)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, checkIdentity(string(id), "commit "+c[:7], words)...)
+	for _, c := range strings.Split(string(commits), "\x00") {
+		if c == "" {
+			continue
 		}
-		msg, err := git("show", "-s", "--format=%B", c)
-		if err != nil {
-			return nil, err
+		part := strings.SplitN(c, "\n", 4)
+		if len(part) != 4 || len(part[0]) < 7 {
+			return nil, errors.New("git log: unexpected output")
 		}
-		out = append(out, scan("message of "+c[:7], msg, words)...)
+		id := part[0][:7]
+		out = append(out, checkIdentity(part[1], "commit "+id, words)...)
+		out = append(out, checkIdentity(part[2], "commit "+id, words)...)
+		out = append(out, scan("message of "+id, []byte(part[3]), words)...)
 	}
 	// The list of objects names each file only once, whatever else it was called.
 	files, err := git("log", "--all", "-m", "--name-only", "--format=", "-z")
@@ -261,28 +264,33 @@ func checkHistory(words []string) ([]finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ids strings.Builder
+	var names []string
 	for _, l := range strings.Split(string(objects), "\n") {
-		id, name, named := strings.Cut(l, " ")
-		if !named || name == "" {
-			continue
+		if id, name, _ := strings.Cut(l, " "); name != "" {
+			ids.WriteString(id + "\n")
+			names = append(names, name)
 		}
-		kind, err := git("cat-file", "-t", id)
-		if err != nil {
-			return nil, err
+	}
+	// One git for all of them. Starting one for each takes minutes on Windows.
+	data, err := gitWith(strings.NewReader(ids.String()), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		var id, kind string
+		var size int
+		head, rest, _ := bytes.Cut(data, []byte("\n"))
+		if _, err := fmt.Sscan(string(head), &id, &kind, &size); err != nil || size < 0 || size >= len(rest) || len(id) < 7 {
+			return nil, fmt.Errorf("git cat-file: unexpected output for %s", name)
 		}
-		what := strings.TrimSpace(string(kind))
-		if what != "blob" && what != "tag" {
-			continue
+		switch body := rest[:size]; kind {
+		case "blob":
+			out = append(out, scan(name+" ("+id[:7]+")", body, words)...)
+		case "tag":
+			out = append(out, checkTag(name, string(body), words)...)
 		}
-		data, err := git("cat-file", what, id)
-		if err != nil {
-			return nil, err
-		}
-		if what == "tag" {
-			out = append(out, checkTag(name, string(data), words)...)
-			continue
-		}
-		out = append(out, scan(name+" ("+id[:7]+")", data, words)...)
+		data = rest[size+1:]
 	}
 	return out, nil
 }
