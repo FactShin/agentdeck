@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 type rule struct {
@@ -126,6 +128,7 @@ func localWords(root string) []string {
 }
 
 func scan(where string, data []byte, words []string) []finding {
+	data = asUTF8(data)
 	if strings.HasSuffix(strings.ToLower(where), ".svg") {
 		data = svgPathData.ReplaceAllFunc(data, func(m []byte) []byte {
 			return bytes.Repeat([]byte("\n"), bytes.Count(m, []byte("\n")))
@@ -150,6 +153,25 @@ func scan(where string, data []byte, words []string) []finding {
 	return out
 }
 
+// asUTF8 converts UTF-16 text, which is what ">" writes in older versions of
+// PowerShell. Every rule would miss it otherwise.
+func asUTF8(data []byte) []byte {
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(data, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	default:
+		return data
+	}
+	units := make([]uint16, 0, len(data)/2)
+	for i := 2; i+1 < len(data); i += 2 {
+		units = append(units, order.Uint16(data[i:]))
+	}
+	return []byte(string(utf16.Decode(units)))
+}
+
 func git(args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	var stderr bytes.Buffer
@@ -161,7 +183,10 @@ func git(args ...string) ([]byte, error) {
 	return out, nil
 }
 
-func checkIdentity(ident, where string) []finding {
+func checkIdentity(ident, where string, words []string) []finding {
+	if name, _, _ := strings.Cut(ident, "<"); len(scan(where, []byte(name), words)) > 0 {
+		return []finding{{where, 1, "commit name is a personal word"}}
+	}
 	start, end := strings.Index(ident, "<"), strings.Index(ident, ">")
 	if start < 0 || end < start {
 		return []finding{{where, 1, "commit identity is unreadable"}}
@@ -180,7 +205,7 @@ func checkStaged(words []string) ([]finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, checkIdentity(string(id), who)...)
+		out = append(out, checkIdentity(string(id), who, words)...)
 	}
 	list, err := git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z")
 	if err != nil {
@@ -212,13 +237,25 @@ func checkHistory(words []string) ([]finding, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, checkIdentity(string(id), "commit "+c[:7])...)
+			out = append(out, checkIdentity(string(id), "commit "+c[:7], words)...)
 		}
 		msg, err := git("show", "-s", "--format=%B", c)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, scan("message of "+c[:7], msg, words)...)
+	}
+	// The list of objects names each file only once, whatever else it was called.
+	files, err := git("log", "--all", "-m", "--name-only", "--format=", "-z")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, name := range strings.Split(string(files), "\x00") {
+		if name = strings.TrimSpace(name); name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, scan("file name "+name, []byte(name), words)...)
+		}
 	}
 	objects, err := git("rev-list", "--all", "--objects")
 	if err != nil {
@@ -233,16 +270,33 @@ func checkHistory(words []string) ([]finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(string(kind)) != "blob" {
+		what := strings.TrimSpace(string(kind))
+		if what != "blob" && what != "tag" {
 			continue
 		}
-		data, err := git("cat-file", "blob", id)
+		data, err := git("cat-file", what, id)
 		if err != nil {
 			return nil, err
+		}
+		if what == "tag" {
+			out = append(out, checkTag(name, string(data), words)...)
+			continue
 		}
 		out = append(out, scan(name+" ("+id[:7]+")", data, words)...)
 	}
 	return out, nil
+}
+
+// checkTag looks at an annotated tag. No hook runs when one is made.
+func checkTag(name, data string, words []string) []finding {
+	head, message, _ := strings.Cut(data, "\n\n")
+	out := scan("tag "+name, []byte(name+"\n"+message), words)
+	for _, line := range strings.Split(head, "\n") {
+		if who, found := strings.CutPrefix(line, "tagger "); found {
+			out = append(out, checkIdentity(who, "tag "+name, words)...)
+		}
+	}
+	return out
 }
 
 func run(args []string) ([]finding, error) {
