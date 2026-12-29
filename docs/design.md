@@ -49,12 +49,15 @@ A session is identified by computer, tool and session id. Subagents share their 
 - **working** sets `working`, unless a request is still open.
 - **ask** sets `asking` if the pad can answer it, otherwise `screen`.
 - **screen_wait** sets `screen`, unless a held request is open.
-- **resolved** means a tool finished. It closes an open request with the same fingerprint, which is how an answer given on the screen is noticed.
-- **done**, **error**, **interrupted** and a new prompt close every open request of that session. Interrupted sets `idle`.
+- **resolved** means a tool finished. It closes an open request with the same fingerprint, which is how an answer given on the screen is noticed. If both name their subagent, it has to be the same one.
+- **error** and **interrupted** close every open request of that session. Interrupted sets `idle`.
+- **done** and a new **prompt** close the main agent's requests. Background subagents outlive a turn, so what they ask on the pad stays open while their hooks wait. Claude Code also reports a prompt when a background subagent is finished.
+- Hooks may arrive out of order. An event made up to 10 seconds before the last change of turn, but arriving after it, changes nothing, and a late request goes to the screen.
 - **model_failed** (Codex) becomes `error` only if no other model event arrives for that session within 8 seconds.
 - **end** frees the key. If the same process starts another session within 5 seconds (as `/clear` does), the new one takes over the key.
 - Pressing a key on a `done` or `error` session marks it as looked at and sets `idle`.
-- A session is dropped when its process is gone, or after `forget_after` with no events while it is idle, done, in error or waiting at the screen. Codex does not reliably say when a session ends.
+- A session is dropped when its process is gone, or after `forget_after` with no events. One that is working stays if the companion can see that its process runs. It cannot for Codex and for other computers. One with a held request always stays. Codex does not reliably say when a session ends.
+- After a restart of the companion, sessions keep their keys. One that was waiting comes back as `screen`, because its prompt may still be there. One that was working comes back `idle`.
 
 ## Which session gets a key
 
@@ -73,15 +76,21 @@ A session is identified by computer, tool and session id. Subagents share their 
    - the session has no key
    - the request came from a computer without approve permission
    - the tool needs a real answer rather than a yes: questions, plans, `write_stdin`
-   - the command is too long to show in full
+   - the command is too long to show in full, hides a part of itself in blank space, or has fields the hook does not know
 3. Otherwise the key turns amber. Selecting it shows the request on the pop-up card, and on the pad's screen if it has one.
 4. Approve counts only if all of these hold:
    - the press names the request tag that was showing
    - that request is the oldest open one on the selected session
    - it has been on show for at least 400 ms
    - the press is less than 500 ms old
+   - the pop-up card or the pad's screen shows that request in full right now, unless `require_view` is off
+
+   If input from the pad was lost, or the companion was held up for more than 250 ms, controls that seem to be down are forgotten. Nobody knows how long they were down.
 5. The decision goes down that one connection and the hook prints it.
 6. Holding Decline hands the request to the screen. So does running out of time.
+7. While it waits, the hook asks the companion every 5 seconds for its status on a second connection. After two misses it gives up, so a frozen companion cannot hold up the agent.
+
+The card and the pad's screen say which folder a command runs in if it is not the one the session is known by. The agent's own description of a command is marked as such, because it can say anything.
 
 A session can have several requests open, because agents run tools in parallel. They queue, oldest first, and each needs its own press.
 
@@ -95,14 +104,14 @@ A session can have several requests open, because agents run tools in parallel. 
 
 ### Keys that could approve by accident
 
-Enter accepts a prompt in both tools. In Claude Code, Shift+Tab can approve a plan or allow an action for the whole session. So while any session on this computer is `asking` or `screen`, the pad holds back Enter, Shift+Tab, Space, letters and digits. The exception is when the selected session is the one waiting, its window is in front, and no other waiting session shares that window.
+Enter accepts a prompt in both tools. In Claude Code, Shift+Tab can approve a plan or allow an action for the whole session. So while any session on this computer is `asking` or `screen`, the pad holds back Enter and everything terminals treat as Enter (with any modifier, Ctrl+M and Ctrl+J), Shift+Tab, Space, letters and digits. The exception is when the selected session is the one waiting, its window is in front, and no other waiting session shares that window.
 
 Without the companion the pad cannot know any of this, so this guard only works while the companion is running.
 
 ## Private local socket
 
 - Everything lives in `~/.agentdeck` on every system. On Windows that is under the user profile and not in `AppData`, because other tools add their own access rules there.
-- The folder is limited to the current user: mode 0700 on macOS and Linux. On Windows it gets an explicit access list with inheritance turned off, because Go ignores the mode there. The companion checks it at start and refuses to run if it is wrong.
+- The folder is limited to the current user: mode 0700 on macOS and Linux. On Windows it gets an explicit access list with inheritance turned off, because Go ignores the mode there. The companion checks it at start and refuses to run if it is wrong. The hook checks it before every connection, because anyone who could write there could put a companion of their own in its place.
 - The hook connects to a Unix socket at `~/.agentdeck/run/hook.sock`. Go supports these on Windows.
 - `AGENTDECK_HOME` moves the whole folder. Tests and the simulator use it.
 - One connection carries one JSON line from the hook. For a request, one JSON line comes back.
@@ -117,6 +126,7 @@ The Go types are in [`internal/wire`](../internal/wire/wire.go).
 - After that both sides use TLS 1.3 and accept only the certificate they paired with. There is no shared password.
 - The hub names a computer by its certificate. It ignores any name in the messages.
 - `agentdeck unpair NAME` ends the connection and forgets the certificate.
+- The pairing code holds the hub's address. If that address ever changes, the other computers have to be paired again.
 - The hub accepts connections only on its Tailscale address and only from Tailscale addresses. It keeps trying if Tailscale starts later, and moves if the address changes.
 - A satellite answers its own hooks at once when the link is down. Either side counts the link as lost after 5 seconds of silence. Every request held over a lost link becomes "no decision".
 
@@ -169,7 +179,8 @@ A two-inch 240 x 320 ST7789 SPI screen on pins the rest of the pad does not use.
 
 ## What is not covered
 
-- On Windows a double press raises the right window, but cannot choose a tab inside Windows Terminal.
+- On Windows a double press raises the right window, but cannot choose a tab inside Windows Terminal, or one of several windows of the same program, such as VS Code.
+- A Windows notification can cover the card in the bottom right corner. Approve does nothing until it is gone.
 - Some prompts reach no hook at all, such as the site prompt in the Claude desktop app's browser pane or a Codex request for extra folder permissions. The key stays blue for those.
 - Opening a new session from the pad works only for sessions on the hub.
 - macOS and Linux are built and unit tested as satellites. The pop-up card and window focus exist only on Windows.

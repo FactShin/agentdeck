@@ -68,6 +68,9 @@ type PadStatus struct {
 	Connected bool
 	Simulated bool // requests are never held for a simulated pad, unless Options.SandboxOnly
 	HasScreen bool
+	// NoView means nothing can show the user what a request is about. While
+	// Options.RequireView is on, no request is held then.
+	NoView bool
 }
 
 // Control names a physical control, using the names in pad messages.
@@ -186,7 +189,8 @@ type Options struct {
 	RequireView bool
 	// GuardKeys holds back keys that could approve a prompt by accident.
 	GuardKeys bool
-	// ForgetAfter drops quiet sessions.
+	// ForgetAfter drops quiet sessions. One that is working stays if Alive can
+	// tell that its process still runs.
 	ForgetAfter time.Duration
 
 	// SandboxOnly is set by the simulator, which runs apart from real hooks.
@@ -216,5 +220,5 @@ type Options struct {
 //	Tick(now) []Effect                    call every 50 ms
 //	View(now) View
 //	Save() []Saved
-//	Restore(now, []Saved)                 working and waiting sessions come back idle
+//	Restore(now, []Saved)                 working sessions come back idle, waiting ones at the screen
 //	Close(now) []Effect                   releases every held request

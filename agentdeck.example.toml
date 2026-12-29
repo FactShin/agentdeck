@@ -6,7 +6,7 @@
 role = "hub"
 
 # Forget a session after this long without activity. It never drops one that is
-# working or holding a request.
+# holding a request, or that is working in a program agentdeck can still see.
 forget_after = "3h"
 
 [approvals]
